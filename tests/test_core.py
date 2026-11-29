@@ -114,7 +114,10 @@ def test_catalog_is_not_a_grant_and_scoped_action_uses_session():
         assert "frame-ancestors 'self'" in client.get("/panel").headers["content-security-policy"]
 
 
-def test_signed_host_calls_are_app_action_tenant_bound_and_cannot_replay():
+@pytest.mark.parametrize("durable", [False, True])
+def test_signed_host_calls_are_app_action_tenant_bound_and_cannot_replay(tmp_path, durable):
+    from core.state import State
+    state = State(tmp_path / "state.sqlite") if durable else None
     from base64 import urlsafe_b64encode
     from hashlib import sha256
     import hmac
@@ -135,7 +138,7 @@ def test_signed_host_calls_are_app_action_tenant_bound_and_cannot_replay():
         token = content + "." + b64(hmac.digest(secret.encode(), content.encode(), sha256))
         return {"Authorization": "Bearer " + token}
 
-    with TestClient(create_app({}, lambda: now, hosts=hosts)) as client:
+    with TestClient(create_app({}, lambda: now, hosts=hosts, state=state)) as client:
         found = client.get("/v1/contracts", headers=signed(scope="catalog")).json()
         assert [app["app"] for app in found["apps"]] == ["pige"]
         assert found["apps"][0]["actions"] == []
@@ -148,6 +151,15 @@ def test_signed_host_calls_are_app_action_tenant_bound_and_cannot_replay():
         assert client.post(path, headers=signed(tenant="otro"), json=params).status_code == 401
         assert client.post(path, headers=signed(exp=instant+61), json=params).status_code == 401
         assert client.post(path, headers=signed(aud="browser"), json=params).status_code == 401
+    if durable:
+        restored = State(tmp_path / "state.sqlite")
+        with TestClient(create_app({}, lambda: now, hosts=hosts, state=restored)) as client:
+            assert client.post(path, headers=headers, json=params).status_code == 401
+            restored.revoke(instant, "pige", "school-1", "u1")
+            assert client.post(path, headers=signed(), json=params).status_code == 403
+        with restored.connect() as database:
+            history = database.execute("SELECT result FROM audit ORDER BY id").fetchall()
+            assert ("revoked",) in history and ("replay",) in history and ("denied",) in history
 
 
 def test_knowledge_quality_scope_and_no_provider_leak():

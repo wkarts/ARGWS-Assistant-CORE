@@ -149,3 +149,17 @@ por tenant. `store: false` desativa o armazenamento do objeto de resposta para
 reutilização na API, não constitui promessa geral de retenção zero. Em falha,
 retorna os trechos locais sem expor segredo. O CI simula o contrato HTTP sem
 chave real. Antes de uso real, substitua/valide as fontes por manuais aprovados.
+
+**Estado opcional em disco:** para preservar replay/revogação entre reinícios,
+monte um diretório SQLite dedicado em disco local, com dono UID/GID 10001,
+e configure `CORE_STATE_FILE=/state/core.sqlite` no ambiente privado.
+O estado em disco registra a decisão de autenticação por app, tenant, sujeito e
+escopo (últimos 10.000 registros), sem bearer, payload ou resposta. Um operador
+do host com acesso ao volume pode revogar um sujeito com
+`python -m core.state /state/core.sqlite revoke APP TENANT SUB`. Sem esse volume,
+o nonce é volátil e não há revogação persistente; é modo de piloto.
+SQLite não é solução multi-host/replicada. Cada emissor `iss` corresponde a uma
+instalação confiável com uma chave. Para duas instalações independentes do
+mesmo produto, use duas instâncias Core nesta versão. Revogar aqui não substitui
+remover a permissão no sistema de origem. A trilha do Core cobre o acesso ao
+contrato (não a execução de operações locais dos hosts).

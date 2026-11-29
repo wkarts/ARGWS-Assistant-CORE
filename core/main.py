@@ -16,6 +16,8 @@ from pathlib import Path
 from collections import deque
 from core.contracts import ApplicationContract, HostRead, Empty, Summary, example_contract, host_catalogs
 from core.host_auth import configuration, decode
+from core.state import State
+import sqlite3
 from core.knowledge import fixtures, retrieve, configured_provider
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
@@ -80,7 +82,7 @@ class Question(BaseModel):
 
 
 def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=None, reads=None,
-               action_policy=None, articles=None, provider=None, hosts=None):
+               action_policy=None, articles=None, provider=None, hosts=None, state=None):
     defaults = contracts is None
     contracts = ({item.app: item for item in (example_contract("escriture", "Escriture", "grid"),
                                              example_contract("pige", "PIGE360", "circle"))} if defaults else dict(contracts))
@@ -151,17 +153,27 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
                 match = re.fullmatch(r"/v1/actions/([a-z][a-z0-9_]{0,39})/([a-z][a-z0-9_]{0,39})", request.url.path)
                 if match and request.method == "POST" and match[1] == claims["iss"]:
                     expected_scope = "action:" + match[2]
-                if expected_scope != scope or scope not in grants:
-                    raise HTTPException(403, "Ação não permitida.")
-                with lock:
-                    for key in [item for item, exp in used_tokens.items() if exp <= now]:
-                        del used_tokens[key]
-                    key = (claims["iss"], claims["jti"])
-                    if key in used_tokens:
-                        raise HTTPException(401, "Autenticação inválida.")
-                    if len(used_tokens) >= 10000:
-                        raise HTTPException(429, "Limite de autenticação atingido.")
-                    used_tokens[key] = claims["exp"]
+                allowed = expected_scope == scope and scope in grants
+                if state is not None:
+                    try:
+                        result = state.accept(claims, now, allowed)
+                    except sqlite3.Error:
+                        raise HTTPException(503, "Estado de autorização indisponível.") from None
+                    if result != "accepted":
+                        status = {"denied": 403, "replay": 401, "limit": 429}[result]
+                        raise HTTPException(status, "Autenticação ou ação recusada.")
+                else:
+                    if not allowed:
+                        raise HTTPException(403, "Ação não permitida.")
+                    with lock:
+                        for key in [item for item, exp in used_tokens.items() if exp <= now]:
+                            del used_tokens[key]
+                        key = (claims["iss"], claims["jti"])
+                        if key in used_tokens:
+                            raise HTTPException(401, "Autenticação inválida.")
+                        if len(used_tokens) >= 10000:
+                            raise HTTPException(429, "Limite de autenticação atingido.")
+                        used_tokens[key] = claims["exp"]
                 principal = Principal(claims["tenant"], claims["sub"], grants, claims["iss"], scope)
         if principal is None:
             raise HTTPException(401, "Autenticação inválida.", headers={"WWW-Authenticate": "Bearer"})
@@ -342,4 +354,5 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
     return app
 
 
-app = create_app(provider=configured_provider(), hosts=configuration())
+state_path = os.getenv("CORE_STATE_FILE")
+app = create_app(provider=configured_provider(), hosts=configuration(), state=State(state_path) if state_path else None)
