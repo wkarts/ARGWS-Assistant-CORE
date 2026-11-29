@@ -66,6 +66,28 @@ def example_contract(app, name, avatar):
     ))
 
 
+class EnrollmentCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    draft: int = Field(ge=0)
+    active: int = Field(ge=0)
+    suspended: int = Field(ge=0)
+
+
+class DocumentCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    students_pending: int = Field(ge=0)
+    documents_pending: int = Field(ge=0)
+    scanned_students: int = Field(ge=0)
+    truncated: bool
+
+
+class PigeSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["pige360"]
+    enrollments: EnrollmentCounts | None = None
+    documents: DocumentCounts | None = None
+
+
 class FiscalSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
     period: str = Field(pattern=r"^\d{4}-\d{2}$")
@@ -101,7 +123,7 @@ def host_catalogs():
     return {app: ApplicationContract(contract_version="1.0", app=app, name=name, avatar=avatar, actions=actions)
             for app, name, avatar, actions in (
         ("pige", "PIGE360", "circle", (
-            host_action("summary", "Consultar resumo de matrículas", "read", Summary),
+            host_action("summary", "Consultar resumo de matrículas", "read", PigeSummary),
             host_action("charge_preview", "Simular prévia de cobrança (sem emissão)", "read", ChargePreview, ChargeInput,
                         {"amount_cents": 1500, "due_on": "2026-12-01"}),
         )),
