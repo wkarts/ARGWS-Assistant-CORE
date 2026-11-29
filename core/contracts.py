@@ -1,0 +1,112 @@
+"""Host-owned registration. A publication contract is metadata, not authorization."""
+from dataclasses import dataclass
+from datetime import date
+from typing import Callable
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+
+ID = r"^[a-z][a-z0-9_]{0,39}$"
+
+
+class ActionContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    id: str = Field(pattern=ID)
+    label: str = Field(min_length=1, max_length=80)
+    mode: Literal["read", "draft"]
+    input_schema: dict
+    output_schema: dict
+    example: dict
+    execution: Literal["core", "host"] = "core"
+
+
+class ApplicationContract(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    contract_version: Literal["1.0"]
+    app: str = Field(pattern=ID)
+    name: str = Field(min_length=1, max_length=80)
+    avatar: Literal["circle", "spark", "grid"] = "spark"
+    actions: tuple[ActionContract, ...] = Field(min_length=1, max_length=30)
+
+
+class Empty(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DraftExample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["revisar_fila", "revisar_resumo"]
+
+
+class Summary(BaseModel):
+    pending: int
+    under_review: int
+    resolved: int
+
+
+class Preview(BaseModel):
+    id: str
+    status: str
+    external_write: Literal[False]
+
+
+@dataclass(frozen=True)
+class HostRead:
+    parameters: type[BaseModel]
+    result: type[BaseModel]
+    handler: Callable
+
+
+def example_contract(app, name, avatar):
+    return ApplicationContract(contract_version="1.0", app=app, name=name, avatar=avatar, actions=(
+        ActionContract(id="summary", label="Consultar resumo", mode="read",
+                       input_schema=Empty.model_json_schema(), output_schema=Summary.model_json_schema(), example={}),
+        ActionContract(id="record_review", label="Preparar revisão", mode="draft",
+                       input_schema=DraftExample.model_json_schema(), output_schema=Preview.model_json_schema(),
+                       example={"decision": "revisar_fila"}),
+    ))
+
+
+class FiscalSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    period: str = Field(pattern=r"^\d{4}-\d{2}$")
+    awaiting_xml: int = Field(ge=0)
+    versions_pending_review: int = Field(ge=0)
+    incomplete_coverage: bool
+
+
+class BookkeepingPreview(FiscalSummary):
+    eligible_for_review: int = Field(ge=0)
+    external_write: Literal[False]
+
+
+class ChargeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    amount_cents: int = Field(strict=True, ge=1, le=10_000_000)
+    due_on: date
+
+
+class ChargePreview(ChargeInput):
+    currency: Literal["BRL"]
+    simulated: Literal[True]
+    external_write: Literal[False]
+
+
+def host_action(key, label, mode, output, parameters=Empty, example=None):
+    return ActionContract(id=key, label=label, mode=mode,
+                          input_schema=parameters.model_json_schema(), output_schema=output.model_json_schema(),
+                          example=example or {}, execution="host")
+
+
+def host_catalogs():
+    return {app: ApplicationContract(contract_version="1.0", app=app, name=name, avatar=avatar, actions=actions)
+            for app, name, avatar, actions in (
+        ("pige", "PIGE360", "circle", (
+            host_action("summary", "Consultar resumo de matrículas", "read", Summary),
+            host_action("charge_preview", "Simular prévia de cobrança (sem emissão)", "read", ChargePreview, ChargeInput,
+                        {"amount_cents": 1500, "due_on": "2026-12-01"}),
+        )),
+        ("escriture", "Escriture", "grid", (
+            host_action("xml_pending", "Consultar XML pendente", "read", FiscalSummary),
+            host_action("bookkeeping_preview", "Prévia de escrituração", "draft", BookkeepingPreview),
+        )),
+    )}

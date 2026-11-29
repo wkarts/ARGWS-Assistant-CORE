@@ -50,10 +50,10 @@ jobs:
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$CORE_VERSION" -t "argws-assistant-core:$CORE_VERSION" .
           docker save "argws-assistant-core:$CORE_VERSION" | gzip -n > dist/argws-assistant-core.docker.tar.gz
           printf 'commit=%s\nchannel=%s\nversion=%s\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$CORE_VERSION" > dist/REVISAO
-          cp .env.example README.md dist/
+          cp .env.example README.md compose.native.yaml dist/
           sed "s/^    build: .$/    image: argws-assistant-core:$CORE_VERSION\n    pull_policy: never/" compose.yaml > dist/compose.offline.yaml
           docker compose -f dist/compose.offline.yaml config --quiet
-          (cd dist && sha256sum argws-assistant-core.docker.tar.gz REVISAO .env.example README.md compose.offline.yaml > SHA256SUMS)
+          (cd dist && sha256sum argws-assistant-core.docker.tar.gz REVISAO .env.example README.md compose.offline.yaml compose.native.yaml > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: assistant-core-${{ env.CORE_VERSION }}-${{ github.sha }}

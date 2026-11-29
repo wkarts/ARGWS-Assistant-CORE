@@ -1,4 +1,4 @@
-# ARGWS Assistant CORE
+# Assistant Core
 
 Primeira entrega: núcleo FastAPI independente com catálogo fixo,
 leituras sintéticas e rascunhos que só um segundo operador autorizado
@@ -62,3 +62,90 @@ compose.offline.yaml up --wait`. Ele não publica no GHCR, cria tag/release
 pública ou instala em servidores. Proteja as branches e marque a CI
 como obrigatória antes de promover. O passo de publicação pode ser
 implantado separadamente com autorização operacional explícita.
+
+
+## Contrato de integração 1.0 e painel
+
+Abra `/panel` na mesma origem (iframe só na mesma origem). O nome de exibição
+é **Assistant Core**; o host cadastra o nome e avatar (`spark`, `circle`,
+`grid`) de cada aplicação. O painel demo mantém o token de teste em memória,
+não grava em storage e não serve URL/JS indicada por catálogo ou usuário.
+
+`GET /v1/contracts` devolve catálogo filtrado, esquemas JSON e exemplos. Um
+host confiável registra `ApplicationContract` com `contract_version: "1.0"`,
+`app`, `name`, `avatar` e lista `actions`. Cada ação define `id`, `label`,
+`mode`, `input_schema`, `output_schema` e `example`. Veja `core/contracts.py`
+e `test_catalog_is_not_a_grant_and_scoped_action_uses_session` para exemplos.
+Ações de leitura precisam de `HostRead` tipado e de política independente
+por tenant, principal autenticado e aplicação. O host resolve os perfis ao
+montar essa política; catálogo não concede acesso. Não se aceita importar
+contratos ou funções pelo browser. Novos hosts em produção devem usar sua
+própria autenticação server-to-server e voltar a validar usuário e escopo
+na execução da ação; os tokens demo não são credenciais de produção.
+
+Somente os conectores fictícios Escriture/PIGE360 têm o fluxo de rascunho:
+prévia expira em 15 minutos, revisão explícita de outro usuário e registro
+local, sem efeito externo. Não há integração real, cobrança, escrita fiscal,
+automação ou autorização prévia ativa nesta versão. Uma implantação futura
+de autorizações prévias exige política persistente, consentimento, limite,
+expiração, revogação e auditoria durável; não é simulada como pronta. A
+telemetria de leitura da demo fica limitada em memória, sem valores do payload.
+
+## Instalação central ou nativa
+
+A mesma imagem serve os dois modos. Em modo central, mantenha a porta em loopback e
+proteja a origem com TLS no proxy; mais de um host pode se autenticar com segredos
+independentes. Em modo nativo, execute
+`docker compose -f compose.yaml -f compose.native.yaml up -d`: não há porta publicada,
+e só o backend host deve entrar na rede privada `assistant`. O pacote offline
+também pode receber o mesmo override. A rede interna impede chamadas externas:
+use recuperação local nesse perfil. Não monte socket do Docker nem banco do host.
+Quando integrar o painel, o host pode servi-lo por proxy de mesma origem. O painel
+demo não implementa login SSO; os adaptadores reais usam sua sessão e frontend nativos.
+
+### Contrato server-to-server
+
+O host verifica sessão, tenant ativo, perfil e permissão antes de emitir JWT HS256 de
+uso único. Os segredos de 32+ bytes são exclusivos por host e chegam apenas ao backend
+Core, via env/secret store. O deploy administrador declara `CORE_HOSTS_JSON` em
+arquivo privado de ambiente (adicione-o com `env_file` em override privado, não
+publique o arquivo). Exemplo sem segredo:
+
+```json
+{"pige":{"secret_env":"CORE_HOST_PIGE_SECRET","tenants":{"escola-sintetica":{"secretary":["catalog","knowledge","action:summary"]}}}}
+```
+
+Claims exatas: `iss` app; `aud` fixo `assistant-core`; `sub`, `tenant`, `role`
+identificadores do backend (podem ser pseudônimos); `scope` é `catalog`,
+`knowledge` ou `action:<id>`; `iat`, `exp` inteiros Unix com validade máxima
+de 60s; `jti` UUID v4 diferente por chamada. Não reutilize em retries. O Core
+revalida assinatura, finalidade, validade, replay e política por app/tenant/perfil.
+O nonce em memória exige **um processo único**; múltiplas réplicas exigem store
+compartilhado e não são suportadas neste recorte.
+
+- `GET /v1/contracts`, scope `catalog`: devolve somente os descritores autorizados.
+- `POST /v1/knowledge/{app}/answer`, scope `knowledge`: aceita `{"question":"…"}`,
+  busca fontes aprovadas, versionadas e escopadas; retorna `answer`, `sources`
+  e `provider`. Não envia pergunta livre, PII, ou fontes privadas a um provedor.
+- `POST /v1/actions/{app}/{action}`, scope `action:<id>`: ações com
+  `execution:"host"` retornam HTTP 409 se autorizadas; o backend do host executa
+  a operação com a ACL local, sem mandar documentos ao Core. O catálogo
+  contém esquemas de resumo e simulação de cobrança **sem emissão** no PIGE,
+  contagens de XML pendente e prévia **sem escrituração** no Escriture.
+- Acesso por catálogo não concede autorização; ações ausentes permanecem
+  proibidas. Nenhum mecanismo de autorização automática está habilitado.
+
+### Conhecimento e provedor
+
+`core/knowledge.json` tem manuais/FAQ/exemplos fictícios aprovados para a demo.
+A implementação recupera trechos por palavras-chave e mostra ID/revisão da fonte;
+não houve treinamento nem fine-tuning. O modo padrão responde localmente com
+trechos e informa quando não encontra evidência. No modo central, para usar a
+[Responses API oficial](https://developers.openai.com/api/reference/resources/responses/methods/create),
+configure `CORE_KNOWLEDGE_PROVIDER=openai`, `CORE_OPENAI_MODEL` e
+`OPENAI_API_KEY` no mesmo ambiente privado do backend. Vai apenas texto global
+explicitamente aprovado, sem pergunta livre, ferramenta, link de fonte ou dado
+por tenant. `store: false` desativa o armazenamento do objeto de resposta para
+reutilização na API, não constitui promessa geral de retenção zero. Em falha,
+retorna os trechos locais sem expor segredo. O CI simula o contrato HTTP sem
+chave real. Antes de uso real, substitua/valide as fontes por manuais aprovados.

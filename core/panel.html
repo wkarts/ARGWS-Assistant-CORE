@@ -1,0 +1,11 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistant Core</title><link rel="stylesheet" href="/panel.css"><script src="/panel.js" defer></script>
+<main>
+<header><span id="avatar" aria-hidden="true">✦</span><div><h1>Assistant Core</h1><p>Catálogo de ações · demonstração local</p></div></header>
+<form id="connect"><label for="token">Token de demonstração</label><div class="row"><input id="token" type="password" autocomplete="off" required><button>Conectar</button><button type="button" id="disconnect">Sair</button></div></form>
+<section id="actions" hidden><label for="apps">Aplicação</label><select id="apps"></select><div id="commands"></div></section>
+<form id="ask" hidden><label for="question">Pergunte sobre a aplicação</label><input id="question" maxlength="600" required minlength="3"><button>Perguntar</button></form>
+<p id="status" role="status"></p>
+<section id="preview" hidden><h2>Prévia de revisão</h2><pre id="result"></pre><label for="reviewer">Token de outro revisor</label><input id="reviewer" type="password" autocomplete="off"><button id="confirm">Confirmar revisão</button></section>
+<pre id="data" aria-live="polite"></pre>
+</main></html>
