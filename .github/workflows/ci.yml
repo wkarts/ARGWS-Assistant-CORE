@@ -1,0 +1,39 @@
+name: CI CORE
+on:
+  pull_request:
+    branches: [develop, main]
+permissions:
+  contents: read
+concurrency:
+  group: core-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+    steps:
+      - name: Validar origem da promoção
+        run: |
+          if [[ "$BASE_REF" == main ]]; then
+            [[ "$HEAD_REF" == develop && "$HEAD_REPO" == "$GITHUB_REPOSITORY" ]]
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m pip check && python -m pytest -q && python scripts/smoke.py
+      - name: Testar a imagem fechada e não-root
+        run: |
+          docker compose config --quiet
+          trap 'docker compose down' EXIT
+          docker compose up --build -d --wait --wait-timeout 90
+          test "$(docker compose exec -T core id -u)" = 10001
+          curl --fail --silent http://127.0.0.1:48160/health/live
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:48160/v1/tools)" = 401

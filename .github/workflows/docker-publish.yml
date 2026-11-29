@@ -1,58 +1,62 @@
-name: Publish Docker Image
-
+# Replace the generated placeholder publisher. No registry or server writes.
+name: Empacotamento CORE por canal
 on:
   push:
-    branches:
-      - main
-  workflow_dispatch:
-
+    branches: [develop, main]
 permissions:
   contents: read
-  packages: write
-
-env:
-  REGISTRY: ghcr.io
-  IMAGE_OWNER: wkarts
-  IMAGE_NAME: ARGWS-Assistant-CORE
-  IMAGE_TAG: latest
-
+concurrency:
+  group: core-channel-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  docker:
-    name: Build and publish Docker image
-    runs-on: ubuntu-latest
-
+  package:
+    if: github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Login no GHCR
-        uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Extrair metadados Docker
-        id: meta
-        uses: docker/metadata-action@v5
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=${{ env.IMAGE_TAG }}
-            type=sha,prefix=sha-
-
-      - name: Build e push
-        uses: docker/build-push-action@v6
+          python-version: "3.12"
+      - name: Conferir promoção oficial a main
+        if: github.ref_name == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -es --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+              add | map(select(.merged_at != null and .merge_commit_sha == $sha and
+                .base.ref == "main" and .head.ref == "develop" and .head.repo.full_name == $repo)) |
+              length == 1' >/dev/null
+      - name: Versionar e testar
+        run: |
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_NAME" == develop ]]; then
+            version="$version-dev.$GITHUB_RUN_NUMBER.g${GITHUB_SHA:0:12}"
+          fi
+          printf 'CORE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          python -m pip install -r requirements-test.txt
+          python -m pytest -q
+          python scripts/smoke.py
+      - name: Montar imagem e checksums para revisão manual
+        run: |
+          mkdir dist
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$CORE_VERSION" -t "argws-assistant-core:$CORE_VERSION" .
+          docker save "argws-assistant-core:$CORE_VERSION" | gzip -n > dist/argws-assistant-core.docker.tar.gz
+          printf 'commit=%s\nchannel=%s\nversion=%s\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$CORE_VERSION" > dist/REVISAO
+          cp .env.example README.md dist/
+          sed "s/^    build: .$/    image: argws-assistant-core:$CORE_VERSION\n    pull_policy: never/" compose.yaml > dist/compose.offline.yaml
+          docker compose -f dist/compose.offline.yaml config --quiet
+          (cd dist && sha256sum argws-assistant-core.docker.tar.gz REVISAO .env.example README.md compose.offline.yaml > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          context: .
-          file: Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: |
-            ${{ steps.meta.outputs.labels }}
-            org.opencontainers.image.source=https://github.com/wkarts/ARGWS-Assistant-CORE
-            org.opencontainers.image.description=Imagem Docker inicial do projeto
-            org.opencontainers.image.licenses=Proprietary
+          name: assistant-core-${{ env.CORE_VERSION }}-${{ github.sha }}
+          path: dist/
+          include-hidden-files: true
+          if-no-files-found: error
