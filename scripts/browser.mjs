@@ -14,7 +14,7 @@ try {
     await page.getByText('Conectado.', {exact:true}).waitFor();
     await page.getByRole('button', {name:'Consultar resumo'}).click();
     await page.locator('#data').getByText(/"pending": 3/).waitFor();
-    await page.getByLabel('Aplicação').selectOption('pige');
+    await page.getByLabel('Aplicação', {exact:true}).selectOption('pige');
     assert.equal(await page.locator('#avatar').textContent(), '●');
     await page.getByLabel("Pergunte sobre a aplicação").fill("Onde vejo matrículas?");
     await page.getByRole("button", {name:"Perguntar"}).click();
