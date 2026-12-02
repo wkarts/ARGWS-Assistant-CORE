@@ -46,12 +46,24 @@ pelo proprietário no GitHub Packages.
   homologação coordenada dos hospedeiros; não é uma release de produção.
 - Push em `develop` publica pré-release SemVer, imagem por versão, alias `develop`,
   SDK, digest e pacote offline. Não publica aliases estáveis.
+- Após publicar a pré-release completa, o workflow abre uma única PR
+  `develop → main`, ou reutiliza a existente. Reexecuções não duplicam a PR;
+  um pipeline antigo não promove um SHA que já foi substituído em develop.
 - `main` recebe PR `develop → main`, `release(patch|minor|major): ...`. O CI confere
   essa origem e promove o mesmo digest da pré-release validada, sem reconstruir,
   publicando automaticamente release SemVer, `main` e `latest`.
 - O pipeline de publicação não faz merge nem deploy em servidores. Regras de
   branch e a aprovação da PR continuam valendo. Publicar `develop` não sobrescreve
   código ou tags estáveis da `main`.
+- A abertura automática usa `GITHUB_TOKEN` com `pull-requests: write`. Habilite
+  `Allow GitHub Actions to create and approve pull requests` nas configurações
+  de Actions do Core. O GitHub pode exigir aprovação dos runs iniciados por esse
+  token. Como no PIGE360, uma GitHub App de promoção pode ser configurada com
+  a variável `PROMOTION_APP_CLIENT_ID` e o secret `PROMOTION_APP_PRIVATE_KEY`,
+  restrita a este repositório, com Contents: read e Pull requests: write.
+  A App permite que a PR acione seu CI normalmente. Nenhum segredo acompanha o
+  produto e nenhuma proteção de branch é alterada. A PR continua aguardando merge
+  aprovado; a publicação da release e de `latest` ocorre automaticamente após ele.
 - O hospedeiro incorpora `core-image.json` da release aprovada, atualiza o digest
   no seu Compose e testa a compatibilidade do SDK/protocolo antes de publicar seu
   próprio pacote. Um update do agente não baixa código na inicialização.

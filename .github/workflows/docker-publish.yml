@@ -140,3 +140,46 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == develop ]]; then flags+=(--prerelease); else flags=(--latest); fi
           gh release create "$CORE_VERSION" dist/core-image.json dist/compose.yaml dist/compose.offline.yaml dist/INSTALACAO.md dist/SHA256SUMS dist/*.zip dist/*.zip.sha256 dist/*.oci.tar.gz --target "$GITHUB_SHA" --title "Assistant Core $CORE_VERSION" --notes-file /tmp/core-notes.md "${flags[@]}"
           cat /tmp/core-notes.md >> "$GITHUB_STEP_SUMMARY"
+  release-pr:
+    needs: release
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Conferir configuração opcional da GitHub App
+        id: auth
+        env:
+          APP_CLIENT_ID: ${{ vars.PROMOTION_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$APP_CLIENT_ID" || -n "$APP_PRIVATE_KEY" ]]; then
+            if [[ -z "$APP_CLIENT_ID" || -z "$APP_PRIVATE_KEY" ]]; then
+              echo 'Configure o identificador e a chave da App de promoção; nenhum fallback será usado.' >&2
+              exit 1
+            fi
+            echo 'mode=app' >> "$GITHUB_OUTPUT"
+          else
+            echo 'mode=github' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Criar token temporário da App para este repositório
+        id: app-token
+        if: steps.auth.outputs.mode == 'app'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          client-id: ${{ vars.PROMOTION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
+          owner: wkarts
+          repositories: ARGWS-Assistant-CORE
+          permission-contents: read
+          permission-pull-requests: write
+      - name: Abrir ou reconciliar a PR develop para main
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: python scripts/release_pr.py
