@@ -35,3 +35,18 @@ def test_native_context_is_immutable_and_formats_are_enforced():
     assert context.data()['business'] == {'unit': 'one'}
     with pytest.raises(Fault): validate({'type': 'string', 'format': 'date'}, '2026-02-31')
     with pytest.raises(Fault): validate({'type': 'string', 'format': 'uuid'}, '../../other')
+
+
+def test_inventory_includes_nested_hidden_routes_and_websockets(monkeypatch):
+    from fastapi import FastAPI, APIRouter, WebSocket
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/'scripts'))
+    from inventory_native import inventory
+    app, router, child = FastAPI(), APIRouter(), APIRouter()
+    @child.get('/native', include_in_schema=False)
+    def native(): return {'ok': True}
+    @app.websocket('/events')
+    async def events(socket: WebSocket): pass
+    router.include_router(child, prefix='/nested')
+    app.include_router(router, prefix='/api')
+    rows = inventory(app, 'rehearsal', Path(__file__).resolve().parents[1], 'test-source')
+    assert {row['method']+' '+row['path'] for row in rows} == {'GET /api/nested/native', 'WEBSOCKET /events'}

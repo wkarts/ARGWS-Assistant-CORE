@@ -13,12 +13,25 @@ from pathlib import Path
 
 
 def inventory(app, application, source_root, revision):
-    from fastapi.routing import APIRoute
+    from fastapi.routing import APIRoute, APIWebSocketRoute
     from fastapi.openapi.utils import get_openapi
     root = Path(source_root).resolve()
     result = []
+    routes = []
     for route in app.routes:
-        if not isinstance(route, APIRoute):
+        if hasattr(route, 'effective_route_contexts'):
+            # Recent FastAPI versions preserve included routers lazily. Materialize
+            # metadata with the effective prefix and native dependencies, no calls.
+            for context in route.effective_route_contexts():
+                if isinstance(context.original_route, APIRoute):
+                    routes.append(APIRoute(context.path, context.endpoint, methods=list(context.methods),
+                        dependencies=context.dependencies, response_model=context.response_model, name=context.name,
+                        openapi_extra=context.openapi_extra))
+                elif isinstance(context.original_route, APIWebSocketRoute):
+                    routes.append(context.starlette_route)
+        else: routes.append(route)
+    for route in routes:
+        if not isinstance(route, (APIRoute, APIWebSocketRoute)):
             continue
         try:
             code = textwrap.dedent(inspect.getsource(route.endpoint))
@@ -32,13 +45,15 @@ def inventory(app, application, source_root, revision):
                  or (isinstance(node.func, ast.Attribute) and node.func.attr == 'require'))
             for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)})
         # Hidden portal aliases retain their own paths and native dependencies.
-        old = route.include_in_schema
-        try:
-            route.include_in_schema = True
-            schema = get_openapi(title=application, version='inventory', routes=[route])
-        finally:
-            route.include_in_schema = old
-        for method in sorted(route.methods or ()):
+        schema = {}
+        if isinstance(route, APIRoute):
+            old = route.include_in_schema
+            try:
+                route.include_in_schema = True
+                schema = get_openapi(title=application, version='inventory', routes=[route])
+            finally:
+                route.include_in_schema = old
+        for method in sorted(getattr(route, 'methods', {'WEBSOCKET'}) or ()):
             key = method + ' ' + route.path
             operation = schema.get('paths', {}).get(route.path, {}).get(method.lower(), {})
             result.append({
