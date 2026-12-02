@@ -1,0 +1,29 @@
+# Private, per-installation AI service. No public port, no model/key in the image.
+services:
+  assistant-core:
+    build: .
+    init: true
+    user: '10001:10001'
+    read_only: true
+    environment:
+      CORE_MODE: gateway
+    volumes:
+      - assistant_state:/state
+      - assistant_transport:/run/assistant
+    tmpfs: ['/tmp:rw,nosuid,nodev,noexec,mode=1777']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    networks: [assistant, inference]
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health/live',timeout=3))['protocol']=='1.0'"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+networks:
+  assistant:
+    internal: true
+  inference: {}
+volumes:
+  assistant_state:
+  assistant_transport:

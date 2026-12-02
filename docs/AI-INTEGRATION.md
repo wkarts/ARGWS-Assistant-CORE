@@ -1,0 +1,130 @@
+# Assistant Core 0.4 · conversa por API e distribuição OCI
+
+O repositório Core é a origem única do motor, painel de conversa, avatar móvel,
+transcrição, SDK de integração e imagem `ghcr.io/wkarts/argws-assistant-core`.
+Esta versão integra somente a OpenAI: Responses API e transcrição de gravações.
+Gemini, Claude e modelos locais não estão implementados nesta entrega.
+
+## Instalação junto da aplicação
+
+Cada aplicação distribui seu Compose completo com `assistant-core` por **digest**,
+sem porta publicada. O backend e o Core compartilham somente o volume privado
+`assistant_transport`: Core grava a chave exclusiva e o backend monta em modo
+somente leitura. Ambos os contêineres usam UID 10001. O Core mantém seu volume
+`assistant_state`; o host mantém conversas, originais, aprovações, filas e recibos
+em seu armazenamento privado existente. Nunca compartilhe volumes entre instalações.
+
+O Core tem rede interna com o backend e uma rede de saída para a OpenAI. O endereço
+interno é fixo, `http://assistant-core:8000`, e as requisições têm HMAC, timestamp,
+nonce persistente e vínculo exclusivo ao produto e UUID da instalação. Não há URL
+arbitrária nem credencial de publicação nos produtos. A primeira requisição assinada
+vincula o serviço à instalação; a mesma chave não pode autorizar outra instalação.
+
+A aplicação importa o SDK do artefato versionado produzido neste repositório. O SDK
+contém a validação do contrato e os guardas que executam no processo do host. Os
+serviços fiscais/escolares permanecem no host. Quando o volume de transporte está
+montado, **inferência, configuração da OpenAI e ativos da interface vêm da imagem
+Core**. Sem esse volume, o pacote suporta execução integrada no próprio processo,
+adequada ao perfil desktop. O código é o mesmo, com trava de versão e integridade.
+Uma falha do Core não inicializa outro provedor: exibe indisponibilidade. O avatar
+pode usar seus ativos empacotados para continuar acessível durante a falha.
+
+O instalador normal sobe todo o conjunto. O administrador configura chave, modelo,
+limite de resposta, política de compartilhamento e voz na **aplicação nativa**.
+Salvar a configuração não chama a OpenAI. A chave fica cifrada no estado do Core,
+não aparece na resposta de configuração nem é enviada ao navegador. Não existe
+login ou conta adicional do agente. Obter uma imagem GHCR privada pode exigir
+credencial do registro durante o build/pull; após obtida, a inicialização usa os
+artefatos locais. Publicação pública do pacote depende da visibilidade escolhida
+pelo proprietário no GitHub Packages.
+
+## Git Flow, atualizações e rollback
+
+- PRs de trabalho vão para `develop`; CI valida v1, SDK, serviço OCI e chat desktop/móvel.
+- PR do mesmo repositório pode publicar uma imagem **candidata**, identificada pelo
+  número da PR e SHA, sem alterar os aliases develop, main ou latest. Serve para
+  homologação coordenada dos hospedeiros; não é uma release de produção.
+- Push em `develop` publica pré-release SemVer, imagem por versão, alias `develop`,
+  SDK, digest e pacote offline. Não publica aliases estáveis.
+- `main` recebe PR `develop → main`, `release(patch|minor|major): ...`. O CI confere
+  essa origem e promove o mesmo digest da pré-release validada, sem reconstruir,
+  publicando automaticamente release SemVer, `main` e `latest`.
+- O pipeline de publicação não faz merge nem deploy em servidores. Regras de
+  branch e a aprovação da PR continuam valendo. Publicar `develop` não sobrescreve
+  código ou tags estáveis da `main`.
+- O hospedeiro incorpora `core-image.json` da release aprovada, atualiza o digest
+  no seu Compose e testa a compatibilidade do SDK/protocolo antes de publicar seu
+  próprio pacote. Um update do agente não baixa código na inicialização.
+- Rollback seleciona o digest anterior, preservando volumes. O protocolo 1.0 e o
+  esquema privado v1 são compatíveis nesta atualização. Não use múltiplas réplicas:
+  o estado privado e a coordenação ainda são de uma única instância por instalação.
+- Backup requer **estado do host + assistant_state + assistant_transport**, com
+  suas chaves. Restore de um conjunto deve preservar a identidade da instalação;
+  cópias para novas instalações exigem novo estado/chave, não compartilhar históricos.
+
+O pacote offline inclui imagem Docker/OCI, SDK, checksums e Compose. Carregue o
+arquivo com `docker load`, use o Compose offline com tag exata e `pull_policy: never`.
+O serviço sobe sem registro ou Hub de modelos. Conversar com GPT e transcrever
+requer conexão à OpenAI: nenhum modelo GPT local é distribuído.
+
+## Adaptador em qualquer tecnologia
+
+A interface é JavaScript independente de framework. `ARGWSLauncher.mount` fornece
+o avatar; `ARGWSOperator.mount` recebe transporte autenticado, contexto e download
+nativo; `ARGWSSettings.mount` recebe transporte reservado à administração. Todos os
+ativos são fornecidos pela aplicação na mesma origem, sem chave de API no cliente.
+PHP/Laravel, Node.js, Java, .NET e outras tecnologias podem implementar os mesmos
+contratos HTTP. O SDK Python incluído é a referência executável; não se afirma que
+já existam SDKs nativos nessas outras linguagens.
+
+O host estabelece produto, instalação, usuário e contexto usando sua autenticação.
+Cada operação declara JSON Schema, permissão, risco, efeitos, modo, aprovação e
+idempotência. A IA só recebe funções autorizadas. O host revalida os argumentos,
+prepara pelo serviço nativo e exige revisão da versão/hash exatos antes de gravar.
+Não exponha banco, shell, navegador, URL genérica nem função de aprovação ao modelo.
+
+O adaptador implementa `authorize`, `can_view`, `prepare`, `execute_atomically`,
+`receipt`, anexos/download, `knowledge` e `can_configure_ai`. As rotas equivalentes
+estão em `argws_assistant/http.py`; o transporte privado do serviço está em
+`argws_assistant/gateway.py`. Mudanças de protocolo incompatíveis exigem uma nova
+versão e atualização testada dos hospedeiros.
+
+## Conhecimento, dados e autonomia
+
+`assistant.knowledge.json` é a lista de fontes oficiais revisadas do host. O comando
+`python scripts/package_knowledge.py <manifesto> <saida.py>` inclui os textos e
+SHA-256 no pacote. O adaptador filtra fontes por módulo/portal e o Core recupera os
+trechos relevantes localmente, com origem e versão. Isso é **consulta documental**,
+não treinamento. Atualize manuais e a lista ao adicionar/alterar módulos. Um módulo
+documentado sem ferramenta é explicado como lacuna; documentação não concede execução.
+
+Mensagens vão à OpenAI somente após ativação. Originais dos anexos continuam no host.
+Compartilhar resultados/análises exige política habilitada pelo administrador e
+opção marcada pelo usuário em cada mensagem. Gravações só são enviadas após clicar
+em transcrever; o texto volta ao rascunho e nunca executa comandos automaticamente.
+A transcrição não é OCR fiscal e não cria um documento fiscal a partir de imagem.
+
+Cada turno tem até quatro respostas do modelo/seis ferramentas, contexto limitado,
+sem retry automático de chamadas pagas. Conversas e tentativas são privadas e
+persistentes; reenvio da mesma chave retorna a mesma resposta. Consultas podem ser
+executadas; gravações apenas geram propostas. O modelo não pode aprovar propostas.
+Não há transmissão fiscal, comunicação externa ou automação financeira implícita.
+
+## Homologação e limites
+
+Testes de protocolo usam transporte HTTP controlado e credenciais fictícias, sem
+consumir API paga. Eles comprovam formato, isolamento, limites e bloqueio de efeitos;
+não comprovam a qualidade das respostas de um modelo real. A homologação real da
+OpenAI depende de modelo/chave habilitados na instalação e autorização de consumo.
+A cobertura de operações continua sendo a matriz de cada hospedeiro; esta mudança
+não converte todas as rotas nativas em ferramentas e não representa 100% do escopo.
+
+Uma integração complementar com ChatGPT pode ser um plugin/MCP autenticado ou GPT
+Actions. Ainda não é fornecida: uma skill sozinha não autentica a aplicação nem
+substitui seus serviços, permissões e confirmações. A prioridade entregue é a API.
+
+Fontes de protocolo consultadas em 2026-12-02:
+- https://developers.openai.com/api/docs/guides/function-calling
+- https://developers.openai.com/api/docs/guides/conversation-state
+- https://developers.openai.com/api/docs/guides/speech-to-text
+- https://developers.openai.com/plugins/quickstart
