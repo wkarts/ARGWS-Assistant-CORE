@@ -116,7 +116,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          python scripts/package_sdk.py "dist/assistant-core-sdk-$CORE_VERSION.zip"
+          # A main merge has a different SHA even when its tree matches develop.
+          # Package from the promoted source so SDK and OCI provenance stay equal.
+          sdk_source=$(mktemp -d)
+          git worktree add --detach "$sdk_source" "$CORE_SOURCE_SHA"
+          trap 'git worktree remove --force "$sdk_source"' EXIT
+          python "$sdk_source/scripts/package_sdk.py" "$PWD/dist/assistant-core-sdk-$CORE_VERSION.zip"
+          python - "$CORE_SOURCE_SHA" "dist/assistant-core-sdk-$CORE_VERSION.zip" <<'PY'
+          import json, sys, zipfile
+          with zipfile.ZipFile(sys.argv[2]) as package:
+              assert json.loads(package.read('_assistant_vendor/core.lock.json'))['revision'] == sys.argv[1]
+          PY
           jq -n --arg image "$CORE_IMAGE" --arg version "$CORE_VERSION" --arg revision "$CORE_SOURCE_SHA" --arg channel "$GITHUB_REF_NAME" '{schema:1,protocol:"1.0",sdk:"0.4.0",image:$image,version:$version,revision:$revision,channel:$channel}' > dist/core-image.json
           docker compose -f compose.gateway.yaml config --format json | jq --arg image "$CORE_IMAGE" 'del(.services["assistant-core"].build) | .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="missing"' > dist/compose.yaml
           jq --arg image "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION" ' .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="never"' dist/compose.yaml > dist/compose.offline.yaml
