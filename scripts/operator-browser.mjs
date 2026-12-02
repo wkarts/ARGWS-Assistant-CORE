@@ -49,7 +49,7 @@ try{
   const after=await avatar.boundingBox();assert(after.x<before.x-50);assert.equal(await page.evaluate(()=>window.toggles),0);
   await page.waitForTimeout(450);await avatar.click();assert.equal(await page.evaluate(()=>window.toggles),1);
   await avatar.press('Alt+ArrowLeft');const moved=await avatar.boundingBox();assert(moved.x<=after.x);
-  await page.setViewportSize({width:320,height:640});const bounded=await avatar.boundingBox();assert(bounded.x>=0&&bounded.x+bounded.width<=320);
+  await page.setViewportSize({width:320,height:640});await page.waitForFunction(()=>{const r=document.querySelector('.argws-launcher').getBoundingClientRect();return r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight;});const bounded=await avatar.boundingBox();assert(bounded.x>=0&&bounded.x+bounded.width<=320);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.getByLabel('Mensagem para o assistente').press('Escape');assert.equal(await page.locator('.argws-operator').count(),0);
   await page.close();
