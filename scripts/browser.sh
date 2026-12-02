@@ -14,3 +14,4 @@ for ((n=0;n<30;n++)); do
 done
 kill -0 "$pid"
 node scripts/browser.mjs
+node scripts/operator-browser.mjs
