@@ -1,165 +1,74 @@
-# Assistant Core
+# Assistant Core 0.3.0
 
-Primeira entrega: núcleo FastAPI independente com catálogo fixo,
-leituras sintéticas e rascunhos que só um segundo operador autorizado
-pode confirmar. Não modifica nem se conecta ao Escriture ou ao PIGE.
+Núcleo genérico para aplicações com sessão e permissões próprias. Os adaptadores publicam ações tipadas; o Core autentica a instalação e autoriza cada ação. O host prepara a prévia, obtém a confirmação do operador e executa seu serviço de negócio. Dados fiscais, escolares e financeiros permanecem no host.
 
-## Rodar no laboratório
+## Distribuição integrada (padrão)
 
-Requer Python 3.12 ou Docker Compose V2. Sem chave de IA; o provedor é
-deliberadamente local. O padrão `locked` não permite autenticar ou operar.
+O Core vem incluído na imagem/pacote do PIGE360 e do Escriture, com versão e integridade fixadas. Não exige servidor central, instalação avulsa, conta adicional ou acesso ao registro após obter o pacote. O SDK 2.0 mantém estado privado por instalação, contexto e usuário, propostas, aprovação explícita, fila recuperável, anexos e avisos privados. Consulte [contrato, instalação, backup e limites de aceite](docs/EMBEDDED.md). Os testes dos hosts e suas matrizes determinam a cobertura; não há declaração de conclusão integral.
+
+## Integrações legadas v1
+
+| Adaptador | Consultas | Operação confirmada |
+|---|---|---|
+| Escriture | Pendências de XML e prévia de escrituração | Escrituração fiscal de documentos conferidos, com prévia persistente, expiração, ACL, bloqueios, controle de versão e idempotência nativos |
+| PIGE360 | Matrículas, pendências documentais e simulação de cobrança | Cobrança interna ou enfileiramento Pix/boleto pelo serviço nativo, com prévia persistente, confirmação, revalidação de pagador/configuração, auditoria e idempotência |
+| Outras aplicações | Catálogo JSON ou implementação de `ApplicationAdapter` | Mesmo contrato; o adaptador do host deve implementar suas regras, confirmação e transação |
+
+Registrar um contrato não implementa a integração de uma aplicação nova e não concede acesso. A execução não aceita SQL, shell, URLs, importação de funções, nomes de módulos ou credenciais fornecidas pelo navegador. O Core não abre conexões aos bancos dos hosts.
+
+## Instalação separada legada v1 (opcional)
+
+Python 3.12 ou Docker Compose V2. Copie `.env.example` para `.env`, proteja suas permissões e configure uma política explícita. Execute `docker compose up --build -d --wait`. O volume `core_state` preserva nonces, revogações e auditoria; a imagem executa como UID 10001 e o sistema de arquivos é somente leitura. Sem hosts configurados, o serviço permanece fechado.
+
+O modo central publica somente `127.0.0.1:48160`; a origem acessada pelos hosts deve ter TLS válido. O modo privado usa `docker compose -f compose.yaml -f compose.native.yaml up -d`, sem porta publicada, na rede interna `assistant`. Conecte somente os backends autorizados. No Escriture o alias é `core`; no PIGE360 configure o alias `assistant-core` nessa rede. Não disponibilize o endpoint do Core diretamente ao navegador.
+
+`GET /health/live` verifica o processo. `GET /health/ready` exige hosts e estado persistente acessível. Operações de escrita não são autorizadas sem persistência. O arquivo SQLite deve estar em disco local; réplicas em máquinas diferentes exigem um backend de estado compartilhado, que não faz parte desta implementação.
+
+## Identidade por aplicação e instalação
+
+A política `CORE_HOSTS_JSON` fica no ambiente privado do servidor. Cada instalação usa um segredo independente de 32 a 512 bytes, referenciado por uma variável `CORE_HOST_*_SECRET`. Exemplo de estrutura, sem segredo:
+
+```json
+{"escriture":{"installations":{"escritorio-a":{"secret_env":"CORE_HOST_ESCRITURA_A_SECRET","tenants":{"escritorio-a:1":{"admin":["catalog","knowledge","action:xml_pending","action:bookkeeping_preview","action:book_document"]}}}}},"pige":{"installations":{"escola-a":{"secret_env":"CORE_HOST_PIGE_A_SECRET","tenants":{"escola-a:ALIAS_DA_ESCOLA":{"admin":["catalog","knowledge","action:summary","action:charge_preview","action:create_charge"]}}}}}}
+```
+
+O JWT HS256 leva `kid` com o identificador da instalação. `tenant` e `sub` devem começar por `<instalação>:`. Claims: `iss` aplicação, `aud=assistant-core`, `sub`, `tenant`, `role`, `scope`, `iat`, `exp`, `jti` UUID v4. Validade máxima de 60 segundos; novo `jti` por chamada. O Core verifica assinatura, instalação, tenant, papel, finalidade, expiração e replay. Escopos não aceitam curingas. A política legada com `secret_env` e `tenants` diretamente sob a aplicação continua válida para JWT sem `kid`.
+
+No Escriture, `ESCRITURA_ASSISTANT_KEY_ID` deve ser igual a `ESCRITURA_ASSISTANT_INSTALLATION` quando usar chaves por instalação. No PIGE360 use `python -m app.assistant_core_admin provision ... --installation-id escola-a` e obtenha os aliases pelo comando `aliases`. Nunca envie o segredo por chat ou argumento de linha de comando.
+
+## Contrato de execução
+
+1. `GET /v1/contracts`, token `scope=catalog`: descobre somente ações concedidas.
+2. `POST /v1/authorizations/{app}/{action}`, corpo `{}`, token `scope=action:<id>`: autoriza uma ação específica. Retorna `authorized`, `mode`, `execution=host` e `confirmation`.
+3. O host revalida sessão, contexto e ACL após a chamada. Para `mode=write`, a prévia e a confirmação são etapas distintas. A confirmação usa o mesmo identificador e hash, exige consentimento explícito e verifica novamente permissões, expiração e estado dos registros.
+4. O host grava a alteração e o recibo idempotente na mesma transação. Efeitos externos são enfileirados pelo mecanismo nativo. **Enfileiramento não significa emissão concluída.**
+
+`POST /v1/actions/...` continua devolvendo 409 para ações de host. O catálogo não substitui a autorização por ação. O Core recebe apenas identidade e escopo; nenhum conteúdo da prévia é enviado. A auditoria de autenticação registra app, tenant, sujeito, escopo e decisão, limitada aos últimos 10.000 eventos; o histórico de negócio fica nos hosts. Não se trata de um arquivo permanente de auditoria fiscal.
+
+Para revogar um sujeito: `python -m core.state /state/core.sqlite revoke APP TENANT SUB`. Revogue também no sistema de origem. A proteção contra replay permanece após reinícios.
+
+## Adicionar uma aplicação
+
+Implemente `ApplicationAdapter.describe()` ou monte um JSON com uma lista de `ApplicationContract` e configure `CORE_CONTRACTS_FILE` com seu caminho no contêiner. O exemplo [estoque](examples/inventory-contract.json) publica uma leitura. A política precisa liberar `catalog` e `action:summary` separadamente. Implemente a leitura no backend da aplicação e valide sua saída contra o esquema publicado.
+
+Contratos são provisionados no servidor, nunca por HTTP ou pelo browser. IDs duplicados, esquemas inválidos, exemplos inválidos, referências externas e ações de escrita sem `confirmation=required` impedem a inicialização. Um adaptador novo não exige alterar o roteamento ou a autenticação do Core. Para adicionar arquivos ao contêiner, use mounts somente para leitura.
+
+## Conhecimento e IA
+
+`core/operational-knowledge.json` contém instruções sobre os fluxos implementados, com ID e revisão. Uma base própria pode ser montada via `CORE_KNOWLEDGE_FILE`. A recuperação local filtra aplicação e tenant. Ausência de evidência gera uma resposta explícita; não inventa orientação tributária. As fontes operacionais incluídas não são enviadas a provedores externos.
+
+O provedor opcional `CORE_KNOWLEDGE_PROVIDER=openai` usa `CORE_OPENAI_MODEL` e `OPENAI_API_KEY` no backend. Somente trechos globais marcados `provider_allowed=true` são enviados à Responses API. A pergunta livre e fontes de tenant ficam locais. `store:false` não é promessa de retenção zero. Falhas e respostas inválidas retornam os trechos locais; não executam ferramentas. O perfil de rede privada não permite chamadas externas.
+
+## Validação e compatibilidade
 
 ```sh
-python -m venv .venv
-. .venv/bin/activate
 python -m pip install -r requirements-test.txt
 python -m pytest -q
 python scripts/smoke.py
 ```
 
-Para usar o Docker, copie `.env.example` a `.env` (0600) e
-rode `docker compose up --build --wait`. Escuta apenas em **127.0.0.1:48160**.
-Em laboratório, mude `CORE_MODE=demo` e gere três tokens individuais por
-`python -c 'import secrets; print(secrets.token_urlsafe(36))'`.
-Preencha as variáveis do operador, revisor e segundo tenant; não use
-credenciais reais nem coloque os tokens em URLs, logs, commits ou prints.
-Recrie o contêiner após mudar o ambiente. A documentação HTTP local fica em `/docs`.
+Os testes cobrem uma terceira aplicação sem mudança no Core, chaves por instalação, replay e revogação após reinício, escopos, esquemas, confirmação obrigatória e o modo demonstrativo isolado. Os repositórios Escriture e PIGE360 executam testes de seus serviços, transações, interfaces e interoperabilidade. Os binários Docker e Chromium são validados na CI; não é feita implantação em servidores de clientes.
 
-## Exercício da API com dados sintéticos
+`CORE_MODE=demo` mantém somente o laboratório antigo, com três tokens distintos (`CORE_DEMO_OPERATOR_TOKEN`, `CORE_DEMO_REVIEWER_TOKEN`, `CORE_DEMO_OTHER_TENANT_TOKEN`) e dados fictícios. `/panel` é o painel desse laboratório. A interface operacional usa login e componentes nativos dos hosts. Tokens demo não autorizam operações reais.
 
-Use o header `Authorization: Bearer <token>`.
-
-| HTTP | Papel e resultado |
-|---|---|
-| GET /health/live | Sinal de vida, sem dados |
-| GET /v1/tools | Lista somente ferramentas com permissão |
-| GET /v1/read/escriture.work_queue_summary | Totais fictícios da fila, apenas no tenant vinculado |
-| GET /v1/read/pige.enrollment_summary | Totais fictícios de matrículas, sem nomes |
-| POST /v1/drafts | Operador envia `{"tool":"core.record_review","topic":"pige","decision":"revisar_resumo"}` |
-| GET /v1/drafts/{id} | Prévia do rascunho para autor ou revisor autorizado |
-| POST /v1/drafts/{id}/confirm | Revisor distinto envia `{"confirm":true}`, após ler a prévia |
-
-O servidor define a identidade, o tenant e as permissões. O cliente não
-pode escolher o tenant. A confirmação revalida a identidade, o escopo,
-a permissão específica e a validade de 15 minutos. Uma confirmação
-repetida durante a validade não gera efeito adicional. O resultado é um
-evento **somente em memória** e `external_write: false`. O conteúdo some ao
-reiniciar, não serve como trilha durável e não é uma implantação de produção.
-Não há comandos, navegador, rede para conectores, dados de clientes,
-cobrança, alteração fiscal, ações autônomas ou fornecedor real de IA.
-
-## Fluxo Git
-
-A CI de PR testa autorização, fluxo HTTP e container em modo fechado,
-com token GitHub somente leitura e sem credenciais de serviços. Mudanças
-entram por PR em `develop`; só a `develop` do mesmo repo pode promover a
-`main`. A partir das branches protegidas, o workflow de canal valida o
-commit real, reaplica o gate de promoção na main e prepara uma imagem
-offline: pré-release em `develop` e SemVer estável em `main`. Use os
-artefatos com `sha256sum -c SHA256SUMS`, `docker load -i
-argws-assistant-core.docker.tar.gz` e `docker compose -f
-compose.offline.yaml up --wait`. Ele não publica no GHCR, cria tag/release
-pública ou instala em servidores. Proteja as branches e marque a CI
-como obrigatória antes de promover. O passo de publicação pode ser
-implantado separadamente com autorização operacional explícita.
-
-
-## Contrato de integração 1.0 e painel
-
-Abra `/panel` na mesma origem (iframe só na mesma origem). O nome de exibição
-é **Assistant Core**; o host cadastra o nome e avatar (`spark`, `circle`,
-`grid`) de cada aplicação. O painel demo mantém o token de teste em memória,
-não grava em storage e não serve URL/JS indicada por catálogo ou usuário.
-
-`GET /v1/contracts` devolve catálogo filtrado, esquemas JSON e exemplos. Um
-host confiável registra `ApplicationContract` com `contract_version: "1.0"`,
-`app`, `name`, `avatar` e lista `actions`. Cada ação define `id`, `label`,
-`mode`, `input_schema`, `output_schema` e `example`. Veja `core/contracts.py`
-e `test_catalog_is_not_a_grant_and_scoped_action_uses_session` para exemplos.
-Ações de leitura precisam de `HostRead` tipado e de política independente
-por tenant, principal autenticado e aplicação. O host resolve os perfis ao
-montar essa política; catálogo não concede acesso. Não se aceita importar
-contratos ou funções pelo browser. Novos hosts em produção devem usar sua
-própria autenticação server-to-server e voltar a validar usuário e escopo
-na execução da ação; os tokens demo não são credenciais de produção.
-
-Somente os conectores fictícios Escriture/PIGE360 têm o fluxo de rascunho:
-prévia expira em 15 minutos, revisão explícita de outro usuário e registro
-local, sem efeito externo. Não há integração real, cobrança, escrita fiscal,
-automação ou autorização prévia ativa nesta versão. Uma implantação futura
-de autorizações prévias exige política persistente, consentimento, limite,
-expiração, revogação e auditoria durável; não é simulada como pronta. A
-telemetria de leitura da demo fica limitada em memória, sem valores do payload.
-
-## Instalação central ou nativa
-
-A mesma imagem serve os dois modos. Em modo central, mantenha a porta em loopback e
-proteja a origem com TLS no proxy; mais de um host pode se autenticar com segredos
-independentes. Em modo nativo, execute
-`docker compose -f compose.yaml -f compose.native.yaml up -d`: não há porta publicada,
-e só o backend host deve entrar na rede privada `assistant`. O pacote offline
-também pode receber o mesmo override. A rede interna impede chamadas externas:
-use recuperação local nesse perfil. Não monte socket do Docker nem banco do host.
-Quando integrar o painel, o host pode servi-lo por proxy de mesma origem. O painel
-demo não implementa login SSO; os adaptadores reais usam sua sessão e frontend nativos.
-
-### Contrato server-to-server
-
-O host verifica sessão, tenant ativo, perfil e permissão antes de emitir JWT HS256 de
-uso único. Os segredos de 32+ bytes são exclusivos por host e chegam apenas ao backend
-Core, via env/secret store. O deploy administrador declara `CORE_HOSTS_JSON` em
-arquivo privado de ambiente (adicione-o com `env_file` em override privado, não
-publique o arquivo). Exemplo sem segredo:
-
-```json
-{"pige":{"secret_env":"CORE_HOST_PIGE_SECRET","tenants":{"escola-sintetica":{"secretary":["catalog","knowledge","action:summary"]}}}}
-```
-
-Claims exatas: `iss` app; `aud` fixo `assistant-core`; `sub`, `tenant`, `role`
-identificadores do backend (podem ser pseudônimos); `scope` é `catalog`,
-`knowledge` ou `action:<id>`; `iat`, `exp` inteiros Unix com validade máxima
-de 60s; `jti` UUID v4 diferente por chamada. Não reutilize em retries. O Core
-revalida assinatura, finalidade, validade, replay e política por app/tenant/perfil.
-O nonce em memória exige **um processo único**; múltiplas réplicas exigem store
-compartilhado e não são suportadas neste recorte.
-
-- `GET /v1/contracts`, scope `catalog`: devolve somente os descritores autorizados.
-- `POST /v1/knowledge/{app}/answer`, scope `knowledge`: aceita `{"question":"…"}`,
-  busca fontes aprovadas, versionadas e escopadas; retorna `answer`, `sources`
-  e `provider`. Não envia pergunta livre, PII, ou fontes privadas a um provedor.
-- `POST /v1/actions/{app}/{action}`, scope `action:<id>`: ações com
-  `execution:"host"` retornam HTTP 409 se autorizadas; o backend do host executa
-  a operação com a ACL local, sem mandar documentos ao Core. O catálogo
-  contém esquemas de resumo e simulação de cobrança **sem emissão** no PIGE,
-  contagens de XML pendente e prévia **sem escrituração** no Escriture.
-- Acesso por catálogo não concede autorização; ações ausentes permanecem
-  proibidas. Nenhum mecanismo de autorização automática está habilitado.
-
-### Conhecimento e provedor
-
-`core/knowledge.json` tem manuais/FAQ/exemplos fictícios aprovados para a demo.
-A implementação recupera trechos por palavras-chave e mostra ID/revisão da fonte;
-não houve treinamento nem fine-tuning. O modo padrão responde localmente com
-trechos e informa quando não encontra evidência. No modo central, para usar a
-[Responses API oficial](https://developers.openai.com/api/reference/resources/responses/methods/create),
-configure `CORE_KNOWLEDGE_PROVIDER=openai`, `CORE_OPENAI_MODEL` e
-`OPENAI_API_KEY` no mesmo ambiente privado do backend. Vai apenas texto global
-explicitamente aprovado, sem pergunta livre, ferramenta, link de fonte ou dado
-por tenant. `store: false` desativa o armazenamento do objeto de resposta para
-reutilização na API, não constitui promessa geral de retenção zero. Em falha,
-retorna os trechos locais sem expor segredo. O CI simula o contrato HTTP sem
-chave real. Antes de uso real, substitua/valide as fontes por manuais aprovados.
-
-**Estado opcional em disco:** para preservar replay/revogação entre reinícios,
-monte um diretório SQLite dedicado em disco local, com dono UID/GID 10001,
-e configure `CORE_STATE_FILE=/state/core.sqlite` no ambiente privado.
-O estado em disco registra a decisão de autenticação por app, tenant, sujeito e
-escopo (últimos 10.000 registros), sem bearer, payload ou resposta. Um operador
-do host com acesso ao volume pode revogar um sujeito com
-`python -m core.state /state/core.sqlite revoke APP TENANT SUB`. Sem esse volume,
-o nonce é volátil e não há revogação persistente; é modo de piloto.
-SQLite não é solução multi-host/replicada. Cada emissor `iss` corresponde a uma
-instalação confiável com uma chave. Para duas instalações independentes do
-mesmo produto, use duas instâncias Core nesta versão. Revogar aqui não substitui
-remover a permissão no sistema de origem. A trilha do Core cobre o acesso ao
-contrato (não a execução de operações locais dos hosts).
+O fluxo de empacotamento por canal exige branches protegidas. `develop` prepara artefato de pré-release; `main` exige promoção a partir de `develop`. Ele não publica GHCR nem instala em VPS. Para rollback, desative a integração nos hosts e revogue as chaves. Preserve os volumes e recibos de operações já confirmadas.

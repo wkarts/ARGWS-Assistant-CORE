@@ -6,11 +6,17 @@ services:
     user: "10001:10001"
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - core_state:/state
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777"]
     ports:
       - "127.0.0.1:${CORE_PORT:-48160}:8000"
     environment:
       CORE_MODE: "${CORE_MODE:-locked}"
+      CORE_STATE_FILE: /state/core.sqlite
       CORE_DEMO_OPERATOR_TOKEN: "${CORE_DEMO_OPERATOR_TOKEN:-}"
       CORE_DEMO_REVIEWER_TOKEN: "${CORE_DEMO_REVIEWER_TOKEN:-}"
       CORE_DEMO_OTHER_TENANT_TOKEN: "${CORE_DEMO_OTHER_TENANT_TOKEN:-}"
@@ -19,3 +25,5 @@ services:
       interval: 5s
       timeout: 4s
       retries: 5
+volumes:
+  core_state:

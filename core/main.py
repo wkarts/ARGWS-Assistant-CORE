@@ -15,10 +15,11 @@ from fastapi.responses import JSONResponse, FileResponse
 from pathlib import Path
 from collections import deque
 from core.contracts import ApplicationContract, HostRead, Empty, Summary, example_contract, host_catalogs
-from core.host_auth import configuration, decode
+from core.host_auth import configuration, decode, validate_policy
+from core.registry import configured_registry
 from core.state import State
 import sqlite3
-from core.knowledge import fixtures, retrieve, configured_provider
+from core.knowledge import fixtures, retrieve, configured_provider, operational_articles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 TOKENS = re.compile(r"[A-Za-z0-9_-]{40,128}\Z")
@@ -82,7 +83,7 @@ class Question(BaseModel):
 
 
 def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=None, reads=None,
-               action_policy=None, articles=None, provider=None, hosts=None, state=None):
+               action_policy=None, articles=None, provider=None, hosts=None, state=None, registry=None):
     defaults = contracts is None
     contracts = ({item.app: item for item in (example_contract("escriture", "Escriture", "grid"),
                                              example_contract("pige", "PIGE360", "circle"))} if defaults else dict(contracts))
@@ -113,12 +114,12 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
     credentials = demo_environment() if credentials is None else credentials
     entries = [(hashlib.sha256(token.encode("ascii")).digest(), principal)
                for token, principal in credentials.items()]
-    hosts = hosts or {}
-    native_catalogs = host_catalogs() if defaults else contracts
+    hosts = validate_policy(hosts or {})
+    native_catalogs = registry.contracts if registry is not None else (host_catalogs() if defaults else contracts)
     used_tokens = {}
     drafts = {}
     lock = RLock()
-    app = FastAPI(title="Assistant Core", version="0.1.0", redoc_url=None)
+    app = FastAPI(title="Assistant Core", version="0.2.0", redoc_url=None)
 
     @app.middleware("http")
     async def policy(request: Request, call_next):
@@ -150,7 +151,7 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
                     ("POST", f'/v1/knowledge/{claims["iss"]}/answer'): "knowledge",
                 }
                 expected_scope = native_routes.get((request.method, request.url.path))
-                match = re.fullmatch(r"/v1/actions/([a-z][a-z0-9_]{0,39})/([a-z][a-z0-9_]{0,39})", request.url.path)
+                match = re.fullmatch(r"/v1/(?:actions|authorizations)/([a-z][a-z0-9_]{0,39})/([a-z][a-z0-9_]{0,39})", request.url.path)
                 if match and request.method == "POST" and match[1] == claims["iss"]:
                     expected_scope = "action:" + match[2]
                 allowed = expected_scope == scope and scope in grants
@@ -168,7 +169,7 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
                     with lock:
                         for key in [item for item, exp in used_tokens.items() if exp <= now]:
                             del used_tokens[key]
-                        key = (claims["iss"], claims["jti"])
+                        key = (claims["iss"], claims.get("installation", ""), claims["jti"])
                         if key in used_tokens:
                             raise HTTPException(401, "Autenticação inválida.")
                         if len(used_tokens) >= 10000:
@@ -244,6 +245,25 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
             for name, contract in visible_contracts.items()
             if permitted(session, name, "knowledge") or any(permitted(session, name, action.id) for action in contract.actions)]}
 
+    @app.post("/v1/authorizations/{name}/{action_id}")
+    def authorize(name: str, action_id: str, payload: Empty, session: Session):
+        """Authorize exactly one host action using a fresh action-scoped token.
+
+        Payload, previews, confirmation and atomic execution stay inside the host.
+        A catalog token can never invoke this endpoint.
+        """
+        if not session.app or session.app != name or session.scope != "action:" + action_id:
+            raise HTTPException(403, "Autorização server-to-server obrigatória.")
+        spec = native_catalogs.get(name)
+        action = next((item for item in spec.actions if item.id == action_id), None) if spec else None
+        if action is None or action.execution != "host" or not permitted(session, name, action_id):
+            raise HTTPException(403, "Ação não publicada ou não autorizada.")
+        if action.mode == "write" and state is None:
+            raise HTTPException(503, "Operações exigem estado de autorização persistente.")
+        return {"contract_version": "1.0", "app": name, "action": action_id,
+                "authorized": True, "execution": "host", "mode": action.mode,
+                "confirmation": action.confirmation}
+
     @app.post("/v1/actions/{name}/{action_id}")
     def run_read(name: str, action_id: str, payload: dict, session: Session):
         visible_contracts = native_catalogs if session.app else contracts
@@ -271,7 +291,7 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
 
     @app.post("/v1/knowledge/{name}/answer")
     def answer(name: str, payload: Question, session: Session):
-        if name not in contracts or not permitted(session, name, "knowledge"):
+        if name not in (native_catalogs if session.app else contracts) or not permitted(session, name, "knowledge"):
             raise HTTPException(403, "Base de conhecimento não autorizada.")
         candidates = retrieve(articles, name, session.tenant, payload.question)
         if not candidates:
@@ -290,6 +310,17 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
     @app.get("/health/live")
     def health():
         return {"status": "ok"}
+
+    @app.get("/health/ready")
+    def readiness():
+        if not hosts or state is None:
+            raise HTTPException(503, "Configure hosts e estado persistente para operação.")
+        try:
+            with state.connect() as db:
+                db.execute("SELECT 1 FROM nonce LIMIT 1")
+        except sqlite3.Error:
+            raise HTTPException(503, "Estado indisponível.") from None
+        return {"status": "ready", "contract_version": "1.0"}
 
     @app.get("/v1/tools")
     def catalog(session: Session):
@@ -355,4 +386,6 @@ def create_app(credentials=None, clock=lambda: datetime.now(UTC), *, contracts=N
 
 
 state_path = os.getenv("CORE_STATE_FILE")
-app = create_app(provider=configured_provider(), hosts=configuration(), state=State(state_path) if state_path else None)
+app = create_app(provider=configured_provider(), hosts=configuration(), state=State(state_path) if state_path else None,
+                 registry=configured_registry(os.getenv("CORE_CONTRACTS_FILE")),
+                 articles=fixtures() if os.getenv('CORE_MODE') == 'demo' else operational_articles(os.getenv('CORE_KNOWLEDGE_FILE')))

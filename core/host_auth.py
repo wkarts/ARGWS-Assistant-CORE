@@ -8,24 +8,63 @@ import os
 import re
 from uuid import UUID
 
+IDENTIFIER = r"[A-Za-z0-9_:.@-]{1,128}"
+INSTALLATION = r"[a-z][a-z0-9-]{1,47}"
+
+
+def validate_policy(hosts, *, environment=False):
+    """Fail at startup for malformed ACLs, ambiguous keys and reused secrets."""
+    if not isinstance(hosts, dict):
+        raise ValueError("Política inválida.")
+    secrets = set()
+    for app, settings in hosts.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", app) or not isinstance(settings, dict):
+            raise ValueError("Aplicação inválida.")
+        installations = settings.get("installations")
+        if installations is not None:
+            if set(settings) != {"installations"} or not isinstance(installations, dict) or not installations:
+                raise ValueError("Instalações inválidas.")
+            if any(not re.fullmatch(INSTALLATION, name) for name in installations):
+                raise ValueError("Identificador de instalação inválido.")
+        else:
+            installations = {"": settings}
+        for installation, value in installations.items():
+            key = "secret_env" if environment else "secret"
+            if not isinstance(value, dict) or set(value) != {key, "tenants"}:
+                raise ValueError("Configuração de host inválida.")
+            if environment:
+                if not isinstance(value[key], str) or not re.fullmatch(r"CORE_HOST_[A-Z0-9_]+_SECRET", value[key]):
+                    raise ValueError("Referência de segredo inválida.")
+                secret = os.getenv(value[key], "")
+            else:
+                secret = value[key]
+            if not isinstance(secret, str) or not 32 <= len(secret.encode()) <= 512 or secret in secrets:
+                raise ValueError("Cada instalação exige um segredo exclusivo de 32 a 512 bytes.")
+            secrets.add(secret)
+            tenants = value["tenants"]
+            if not isinstance(tenants, dict):
+                raise ValueError("Tenants inválidos.")
+            for tenant, roles in tenants.items():
+                if not re.fullmatch(IDENTIFIER, tenant) or (installation and not tenant.startswith(installation + ":")):
+                    raise ValueError("Tenant fora da instalação.")
+                if not isinstance(roles, dict):
+                    raise ValueError("Perfis inválidos.")
+                for role, scopes in roles.items():
+                    if (not re.fullmatch(IDENTIFIER, role) or not isinstance(scopes, list)
+                            or any(not isinstance(scope, str) or not re.fullmatch(r"catalog|knowledge|action:[a-z][a-z0-9_]{0,39}", scope) for scope in scopes)
+                            or len(scopes) != len(set(scopes))):
+                        raise ValueError("Escopos inválidos.")
+            if environment:
+                del value["secret_env"]
+                value["secret"] = secret
+    return hosts
+
 
 def configuration():
     raw = os.getenv("CORE_HOSTS_JSON", "")
     if not raw:
         return {}
-    hosts = json.loads(raw)
-    if not isinstance(hosts, dict) or any(not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", app) for app in hosts):
-        raise ValueError("Aplicações da política inválidas.")
-    for value in hosts.values():
-        if set(value) != {"secret_env", "tenants"} or not re.fullmatch(r"CORE_HOST_[A-Z0-9_]+_SECRET", value["secret_env"]):
-            raise ValueError("Referência de segredo inválida.")
-        secret = os.getenv(value["secret_env"], "")
-        if len(secret.encode()) < 32:
-            raise ValueError("Configure o segredo exclusivo de cada host.")
-        value["secret"] = secret
-    if len({value["secret"] for value in hosts.values()}) != len(hosts):
-        raise ValueError("Cada aplicação precisa de um segredo diferente.")
-    return hosts
+    return validate_policy(json.loads(raw), environment=True)
 
 
 def decode(token, hosts, now):
@@ -39,9 +78,16 @@ def decode(token, hosts, now):
         def unpack(part):
             return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
-        meta = json.loads(unpack(header))
-        claims = json.loads(unpack(payload))
-        if meta not in ({"alg":"HS256"}, {"alg":"HS256", "typ":"JWT"}):
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("Campo duplicado.")
+                result[key] = value
+            return result
+        meta = json.loads(unpack(header), object_pairs_hook=unique)
+        claims = json.loads(unpack(payload), object_pairs_hook=unique)
+        if not isinstance(meta, dict) or set(meta) - {"alg", "typ", "kid"} or meta.get("alg") != "HS256" or meta.get("typ", "JWT") != "JWT":
             return None
         if set(claims) != {"iss", "aud", "sub", "tenant", "role", "scope", "iat", "exp", "jti"}:
             return None
@@ -55,10 +101,19 @@ def decode(token, hosts, now):
         ):
             return None
         host = hosts[claims["iss"]]
+        installation = meta.get("kid", "")
+        if "installations" in host:
+            if not isinstance(installation, str) or not re.fullmatch(INSTALLATION, installation):
+                return None
+            host = host["installations"][installation]
+            if not all(claims[field].startswith(installation + ":") for field in ("tenant", "sub")):
+                return None
+        elif installation:
+            return None
         expected = hmac.digest(host["secret"].encode(), f"{header}.{payload}".encode("ascii"), hashlib.sha256)
         if not hmac.compare_digest(expected, unpack(sig)):
             return None
         granted = frozenset(host["tenants"][claims["tenant"]][claims["role"]])
-        return claims, granted
+        return claims | {"installation": installation}, granted
     except (KeyError, ValueError, TypeError, AttributeError, binascii.Error):
         return None

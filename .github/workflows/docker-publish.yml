@@ -46,7 +46,8 @@ jobs:
           python scripts/smoke.py
       - name: Montar imagem e checksums para revisão manual
         run: |
-          mkdir dist
+          mkdir -p dist
+          python scripts/package_sdk.py dist/assistant-core-sdk-0.3.0.zip
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$CORE_VERSION" -t "argws-assistant-core:$CORE_VERSION" .
           docker save "argws-assistant-core:$CORE_VERSION" | gzip -n > dist/argws-assistant-core.docker.tar.gz
           printf 'commit=%s\nchannel=%s\nversion=%s\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$CORE_VERSION" > dist/REVISAO

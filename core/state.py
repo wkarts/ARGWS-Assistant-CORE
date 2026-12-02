@@ -30,6 +30,7 @@ class State:
 
     def accept(self, claims, now, allowed=True):
         app, tenant, subject = (claims[field] for field in ("iss", "tenant", "sub"))
+        nonce = (claims.get("installation", "") + ":" if claims.get("installation") else "") + claims["jti"]
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM nonce WHERE expires <= ?", (now,))
@@ -37,13 +38,13 @@ class State:
                                  (app, tenant, subject)).fetchone()
             result = "denied"
             if allowed and not revoked:
-                exists = db.execute("SELECT 1 FROM nonce WHERE app=? AND jti=?", (app, claims["jti"])).fetchone()
+                exists = db.execute("SELECT 1 FROM nonce WHERE app=? AND jti=?", (app, nonce)).fetchone()
                 if exists:
                     result = "replay"
                 elif db.execute("SELECT COUNT(*) FROM nonce").fetchone()[0] >= 10000:
                     result = "limit"
                 else:
-                    db.execute("INSERT INTO nonce VALUES(?,?,?)", (app, claims["jti"], claims["exp"]))
+                    db.execute("INSERT INTO nonce VALUES(?,?,?)", (app, nonce, claims["exp"]))
                     result = "accepted"
             self.record(db, now, app, tenant, subject, claims["scope"], result)
         return result
