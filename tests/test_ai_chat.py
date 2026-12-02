@@ -182,3 +182,24 @@ def test_large_catalog_discovers_authorized_tools_without_product_conditionals(e
     assert not any(t['name'] == name_for(target) for t in requests[0]['tools'])
     assert any(t['name'] == name_for(target) for t in requests[1]['tools'])
     assert engine.get(ctx, 'operation', message['operations'][0])['status'] == 'completed'
+
+
+def test_record_access_revoked_after_model_summary_prevents_returning_private_answer(env):
+    engine, ctx = env
+    op = engine.host.manifest.operation('stock.pending')
+    configure(engine, [])
+    original = engine.host.authorize
+    count = 0
+    def turn(**_):
+        nonlocal count
+        count += 1
+        if count == 1:
+            return {'model': 'test', 'calls': [{'id': '1', 'name': name_for(op), 'arguments': {}}], 'output': []}
+        def revoked(context, operation, arguments=None):
+            if operation and operation.id == op.id: raise Fault('forbidden', 'Revogado.', 403)
+            return original(context, operation, arguments)
+        engine.host.authorize = revoked
+        return {'model': 'test', 'calls': [], 'text': 'Resultado privado', 'output': []}
+    engine.host.ai.turn = turn
+    with pytest.raises(Fault): engine.message(ctx, 'Consultar', client_key='message001', share_data=True)
+    assert not any(row['role'] == 'assistant' for row in engine.store.list(ctx, 'message'))

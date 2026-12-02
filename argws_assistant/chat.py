@@ -209,6 +209,8 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
     # Revalidate before publishing a response. Another context never sees it.
     try:
         engine.check(context)
+        engine._visible(context, 'message', {'role': 'assistant', 'operations': operations,
+                                             'accesses': accesses, 'analyses': analyses})
         message = engine.store.create(context, 'message', {'conversation': conversation, 'role': 'assistant',
             'text': answer, 'model': model, 'provider': 'openai', 'operations': list(dict.fromkeys(operations)),
             'sources': list({canonical(s): s for s in citations}.values()), 'analyses': analyses,
