@@ -5,7 +5,7 @@ import os
 import re
 import unicodedata
 from pathlib import Path
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,34 @@ class Article:
 def fixtures():
     path = Path(__file__).with_name("knowledge.json")
     return tuple(Article(**entry) for entry in json.loads(path.read_text(encoding="utf-8")))
+
+
+def operational_articles(path=None):
+    path = Path(path) if path else Path(__file__).with_name('operational-knowledge.json')
+    with path.open('rb') as source:
+        raw = source.read(256_001)
+    if len(raw) > 256_000:
+        raise ValueError('Base de conhecimento excede 256 KB.')
+    entries = json.loads(raw)
+    if not isinstance(entries, list) or len(entries) > 1000:
+        raise ValueError('Base de conhecimento inválida.')
+    result, seen = [], set()
+    for entry in entries:
+        article = Article(**entry)
+        if (not all(isinstance(getattr(article, field), str) and 1 <= len(getattr(article, field)) <= maximum
+                    for field, maximum in [('id',80), ('app',40), ('revision',80), ('title',160), ('text',12000)])
+                or not re.fullmatch(r'[a-z][a-z0-9_]{0,39}', article.app)
+                or not isinstance(article.tenant, str) or len(article.tenant) > 128
+                or type(article.provider_allowed) is not bool
+                or not isinstance(article.keywords, (list, tuple)) or not article.keywords
+                or any(not isinstance(word, str) or not 1 <= len(word) <= 80 for word in article.keywords)):
+            raise ValueError('Fonte de conhecimento inválida.')
+        key = article.app, article.tenant, article.id
+        if key in seen:
+            raise ValueError('Fonte duplicada.')
+        seen.add(key)
+        result.append(article)
+    return tuple(result)
 
 
 def terms(text):
@@ -52,7 +80,7 @@ class OpenAIResponses:
 
     def __init__(self, key, model, transport=None):
         self.key, self.model = key, model
-        self.transport = transport or build_opener(NoRedirects()).open
+        self.transport = transport or build_opener(ProxyHandler({}), NoRedirects()).open
 
     def __call__(self, snippets):
         # The free-text user question and any tenant-specific articles stay local.
@@ -62,12 +90,16 @@ class OpenAIResponses:
         request = Request(self.endpoint, data=json.dumps(payload).encode(),
                           headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
         with self.transport(request, timeout=10) as response:
-            result = json.loads(response.read(200_000))
-        if result.get("status") != "completed":
+            raw = response.read(200_001)
+            if len(raw) > 200_000:
+                raise ValueError('Resposta acima do limite.')
+            result = json.loads(raw)
+        if not isinstance(result, dict) or result.get("status") != "completed" or not isinstance(result.get('output'), list):
             raise ValueError("Resposta incompleta.")
-        answer = " ".join(block.get("text", "") for item in result.get("output", [])
-                          if item.get("type") == "message"
-                          for block in item.get("content", []) if block.get("type") == "output_text")
+        answer = " ".join(block['text'] for item in result['output']
+                          if isinstance(item, dict) and item.get('type') == 'message' and isinstance(item.get('content'), list)
+                          for block in item['content'] if isinstance(block, dict) and block.get('type') == 'output_text'
+                          and isinstance(block.get('text'), str))
         if not answer.strip() or len(answer) > 3000:
             raise ValueError("Resposta vazia ou fora do limite.")
         return answer.strip()
