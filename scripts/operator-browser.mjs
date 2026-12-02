@@ -37,7 +37,14 @@ try{
   await page.getByRole('button',{name:'Mais opções do assistente'}).click();
   assert.equal(await page.getByLabel('Operação autorizada').isVisible(),true);
   await page.getByRole('button',{name:'Voltar à conversa'}).click();
-  const avatar=page.getByRole('button',{name:'Abrir assistente',exact:true});const before=await avatar.boundingBox();
+  const avatar=page.getByRole('button',{name:'Abrir assistente',exact:true});
+  // Default placement stays at the CSS corner across orientation/viewport changes.
+  for(const viewport of [{width:1440,height:950},{width:390,height:844},{width:844,height:390},{width,height:900}]){
+   await page.setViewportSize(viewport);await page.waitForTimeout(40);
+   const position=await avatar.boundingBox();assert(position.x>viewport.width-100&&position.y>viewport.height-100);
+   assert.equal(await avatar.evaluate(el=>el.style.left),'');
+  }
+  const before=await avatar.boundingBox();
   await page.mouse.move(before.x+25,before.y+25);await page.mouse.down();await page.mouse.move(before.x-100,before.y-160,{steps:10});await page.mouse.up();
   const after=await avatar.boundingBox();assert(after.x<before.x-50);assert.equal(await page.evaluate(()=>window.toggles),0);
   await page.waitForTimeout(450);await avatar.click();assert.equal(await page.evaluate(()=>window.toggles),1);
