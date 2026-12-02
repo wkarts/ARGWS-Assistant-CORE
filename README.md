@@ -1,8 +1,12 @@
-# Assistant Core 0.2
+# Assistant Core 0.3.0
 
 Núcleo genérico para aplicações com sessão e permissões próprias. Os adaptadores publicam ações tipadas; o Core autentica a instalação e autoriza cada ação. O host prepara a prévia, obtém a confirmação do operador e executa seu serviço de negócio. Dados fiscais, escolares e financeiros permanecem no host.
 
-## Integrações
+## Distribuição integrada (padrão)
+
+O Core vem incluído na imagem/pacote do PIGE360 e do Escriture, com versão e integridade fixadas. Não exige servidor central, instalação avulsa, conta adicional ou acesso ao registro após obter o pacote. O SDK 2.0 mantém estado privado por instalação, contexto e usuário, propostas, aprovação explícita, fila recuperável, anexos e avisos privados. Consulte [contrato, instalação, backup e limites de aceite](docs/EMBEDDED.md). Os testes dos hosts e suas matrizes determinam a cobertura; não há declaração de conclusão integral.
+
+## Integrações legadas v1
 
 | Adaptador | Consultas | Operação confirmada |
 |---|---|---|
@@ -12,7 +16,7 @@ Núcleo genérico para aplicações com sessão e permissões próprias. Os adap
 
 Registrar um contrato não implementa a integração de uma aplicação nova e não concede acesso. A execução não aceita SQL, shell, URLs, importação de funções, nomes de módulos ou credenciais fornecidas pelo navegador. O Core não abre conexões aos bancos dos hosts.
 
-## Instalação
+## Instalação separada legada v1 (opcional)
 
 Python 3.12 ou Docker Compose V2. Copie `.env.example` para `.env`, proteja suas permissões e configure uma política explícita. Execute `docker compose up --build -d --wait`. O volume `core_state` preserva nonces, revogações e auditoria; a imagem executa como UID 10001 e o sistema de arquivos é somente leitura. Sem hosts configurados, o serviço permanece fechado.
 
