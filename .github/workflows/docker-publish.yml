@@ -1,58 +1,185 @@
-name: Publish Docker Image
-
+name: Git Flow - Release e pacote GHCR do Core
 on:
   push:
-    branches:
-      - main
+    branches: [develop, main]
   workflow_dispatch:
-
 permissions:
   contents: read
-  packages: write
-
-env:
-  REGISTRY: ghcr.io
-  IMAGE_OWNER: wkarts
-  IMAGE_NAME: ARGWS-Assistant-CORE
-  IMAGE_TAG: latest
-
+concurrency:
+  group: core-release-publication
+  cancel-in-progress: false
 jobs:
-  docker:
-    name: Build and publish Docker image
-    runs-on: ubuntu-latest
-
+  release:
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Login no GHCR
-        uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Extrair metadados Docker
-        id: meta
-        uses: docker/metadata-action@v5
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=${{ env.IMAGE_TAG }}
-            type=sha,prefix=sha-
-
-      - name: Build e push
-        uses: docker/build-push-action@v6
+          python-version: '3.12'
+      - name: Validar Git Flow e calcular SemVer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bump=patch
+          source_sha="$GITHUB_SHA"
+          if [[ "$GITHUB_REF_NAME" == main ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > /tmp/source-pr.json
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main" and .head.ref == "develop" and .head.repo.full_name == $repo and (.title | test("^release\\((patch|minor|major)\\): ")))] | length == 1' /tmp/source-pr.json
+            bump=$(jq -r --arg sha "$GITHUB_SHA" '.[] | select(.merge_commit_sha == $sha and .head.ref == "develop") | .title | capture("^release\\((?<bump>patch|minor|major)\\): ").bump' /tmp/source-pr.json)
+            source_sha=$(jq -r --arg sha "$GITHUB_SHA" '.[] | select(.merge_commit_sha == $sha and .head.ref == "develop") | .head.sha' /tmp/source-pr.json)
+            git diff --exit-code "$source_sha" "$GITHUB_SHA"
+          fi
+          printf 'CORE_SOURCE_SHA=%s\n' "$source_sha" >> "$GITHUB_ENV"
+          # A completed release for this exact commit is immutable and is reused.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name,.target_commitish] | @tsv' | awk -v sha="$GITHUB_SHA" '$2==sha {print $1;exit}')
+          if [[ -n "$existing" ]]; then
+            printf 'CORE_ALREADY_RELEASED=true\n' >> "$GITHUB_ENV"
+            printf 'Release já publicada: %s\n' "$existing" >> "$GITHUB_STEP_SUMMARY"
+          else
+            version=$(python scripts/release_version.py "$GITHUB_REF_NAME" "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" --bump "$bump")
+            printf 'CORE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          fi
+      - name: Testes do Core e compatibilidade v1
+        if: env.CORE_ALREADY_RELEASED != 'true'
+        run: |
+          python -m pip install -r requirements-test.txt
+          python -m pip check
+          python -m pytest -q
+          python scripts/smoke.py
+          npm install --no-save --no-package-lock playwright@1.55.1
+          npx playwright install --with-deps chromium
+          bash scripts/browser.sh
+      - name: Construir e provar a imagem privada antes de publicar
+        if: env.CORE_ALREADY_RELEASED != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker buildx imagetools inspect "$image:$CORE_VERSION" >/dev/null 2>&1; then
+            digest=$(docker buildx imagetools inspect "$image:$CORE_VERSION" --format '{{json .Manifest.Digest}}' | jq -r .)
+            docker pull "$image@$digest"
+            test "$(docker image inspect "$image@$digest" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$CORE_SOURCE_SHA"
+            docker tag "$image@$digest" core-reviewed:local
+          elif [[ "$GITHUB_REF_NAME" == main ]]; then
+            source_tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.prerelease==true) | [.tag_name,.target_commitish] | @tsv' | awk -v sha="$CORE_SOURCE_SHA" '$2==sha {print $1;exit}')
+            test -n "$source_tag"
+            mkdir -p /tmp/core-promotion
+            gh release download "$source_tag" --repo "$GITHUB_REPOSITORY" --pattern core-image.json --dir /tmp/core-promotion --clobber
+            source_image=$(jq -er --arg sha "$CORE_SOURCE_SHA" 'select(.revision==$sha and .protocol=="1.0") | .image' /tmp/core-promotion/core-image.json)
+            [[ "$source_image" =~ ^ghcr.io/${GITHUB_REPOSITORY,,}@sha256:[0-9a-f]{64}$ ]]
+            docker pull "$source_image"
+            test "$(docker image inspect "$source_image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$CORE_SOURCE_SHA"
+            docker tag "$source_image" core-reviewed:local
+          else
+            docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$CORE_VERSION" -t core-reviewed:local .
+          fi
+          docker run -d --name core-reviewed --network none --read-only --tmpfs /tmp --tmpfs /state:uid=10001,gid=10001 --tmpfs /run/assistant:uid=10001,gid=10001 core-reviewed:local
+          trap 'docker rm -f core-reviewed >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..30}; do
+            if docker exec core-reviewed python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8000/health/live",timeout=2))["protocol"]=="1.0"'; then break; fi
+            sleep 1
+          done
+          docker exec core-reviewed python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8000/health/live",timeout=2))["protocol"]=="1.0"'
+          test "$(docker exec core-reviewed id -u)" = 10001
+          if [[ "$GITHUB_REF_NAME" == main && -n "${source_image:-}" ]]; then
+            docker buildx imagetools create --prefer-index=false -t "$image:$CORE_VERSION" "$source_image"
+          else
+            docker tag core-reviewed:local "$image:$CORE_VERSION"
+            docker push "$image:$CORE_VERSION"
+          fi
+          digest=$(docker buildx imagetools inspect "$image:$CORE_VERSION" --format '{{json .Manifest.Digest}}' | jq -r .)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ -n "${source_image:-}" ]]; then test "$image@$digest" = "$source_image"; fi
+          printf 'CORE_IMAGE=%s@%s\n' "$image" "$digest" >> "$GITHUB_ENV"
+          # Moving aliases never replace a newer channel commit.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            docker buildx imagetools create --prefer-index=false -t "$image:$GITHUB_REF_NAME" "$image@$digest"
+            if [[ "$GITHUB_REF_NAME" == main ]]; then docker buildx imagetools create --prefer-index=false -t "$image:latest" "$image@$digest"; fi
+          fi
+      - name: Pacote integrado, offline e release imutável
+        if: env.CORE_ALREADY_RELEASED != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # A main merge has a different SHA even when its tree matches develop.
+          # Package from the promoted source so SDK and OCI provenance stay equal.
+          sdk_source=$(mktemp -d)
+          git worktree add --detach "$sdk_source" "$CORE_SOURCE_SHA"
+          trap 'git worktree remove --force "$sdk_source"' EXIT
+          python "$sdk_source/scripts/package_sdk.py" "$PWD/dist/assistant-core-sdk-$CORE_VERSION.zip"
+          python - "$CORE_SOURCE_SHA" "dist/assistant-core-sdk-$CORE_VERSION.zip" <<'PY'
+          import json, sys, zipfile
+          with zipfile.ZipFile(sys.argv[2]) as package:
+              assert json.loads(package.read('_assistant_vendor/core.lock.json'))['revision'] == sys.argv[1]
+          PY
+          jq -n --arg image "$CORE_IMAGE" --arg version "$CORE_VERSION" --arg revision "$CORE_SOURCE_SHA" --arg channel "$GITHUB_REF_NAME" '{schema:1,protocol:"1.0",sdk:"0.4.0",image:$image,version:$version,revision:$revision,channel:$channel}' > dist/core-image.json
+          docker compose -f compose.gateway.yaml config --format json | jq --arg image "$CORE_IMAGE" 'del(.services["assistant-core"].build) | .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="missing"' > dist/compose.yaml
+          jq --arg image "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION" ' .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="never"' dist/compose.yaml > dist/compose.offline.yaml
+          docker pull "$CORE_IMAGE"
+          docker tag "$CORE_IMAGE" "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION"
+          docker save "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION" | gzip -n > "dist/assistant-core-$CORE_VERSION.oci.tar.gz"
+          cp docs/AI-INTEGRATION.md dist/INSTALACAO.md
+          (cd dist && sha256sum core-image.json compose.yaml compose.offline.yaml INSTALACAO.md *.zip *.oci.tar.gz > SHA256SUMS)
+          printf 'Core %s\n\nImagem: `%s`\n\nSDK 0.4.0; protocolo 1.0. Cada aplicação instala seu próprio serviço e volumes. Consulte INSTALACAO.md. Testes sem API paga e sem dados reais.\n' "$CORE_VERSION" "$CORE_IMAGE" > /tmp/core-notes.md
+          flags=(--latest=false)
+          if [[ "$GITHUB_REF_NAME" == develop ]]; then flags+=(--prerelease); else flags=(--latest); fi
+          gh release create "$CORE_VERSION" dist/core-image.json dist/compose.yaml dist/compose.offline.yaml dist/INSTALACAO.md dist/SHA256SUMS dist/*.zip dist/*.zip.sha256 dist/*.oci.tar.gz --target "$GITHUB_SHA" --title "Assistant Core $CORE_VERSION" --notes-file /tmp/core-notes.md "${flags[@]}"
+          cat /tmp/core-notes.md >> "$GITHUB_STEP_SUMMARY"
+  release-pr:
+    needs: release
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          context: .
-          file: Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: |
-            ${{ steps.meta.outputs.labels }}
-            org.opencontainers.image.source=https://github.com/wkarts/ARGWS-Assistant-CORE
-            org.opencontainers.image.description=Imagem Docker inicial do projeto
-            org.opencontainers.image.licenses=Proprietary
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Conferir configuração opcional da GitHub App
+        id: auth
+        env:
+          APP_CLIENT_ID: ${{ vars.PROMOTION_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$APP_CLIENT_ID" || -n "$APP_PRIVATE_KEY" ]]; then
+            if [[ -z "$APP_CLIENT_ID" || -z "$APP_PRIVATE_KEY" ]]; then
+              echo 'Configure o identificador e a chave da App de promoção; nenhum fallback será usado.' >&2
+              exit 1
+            fi
+            echo 'mode=app' >> "$GITHUB_OUTPUT"
+          else
+            echo 'mode=github' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Criar token temporário da App para este repositório
+        id: app-token
+        if: steps.auth.outputs.mode == 'app'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          client-id: ${{ vars.PROMOTION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
+          owner: wkarts
+          repositories: ARGWS-Assistant-CORE
+          permission-contents: read
+          permission-pull-requests: write
+      - name: Abrir ou reconciliar a PR develop para main
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: python scripts/release_pr.py

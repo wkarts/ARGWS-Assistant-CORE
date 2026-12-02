@@ -1,0 +1,47 @@
+[
+  {
+    "contract_version": "1.0",
+    "app": "inventory",
+    "name": "Estoque",
+    "avatar": "spark",
+    "actions": [
+      {
+        "id": "summary",
+        "label": "Consultar estoque",
+        "mode": "read",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {},
+          "title": "Empty",
+          "type": "object"
+        },
+        "output_schema": {
+          "properties": {
+            "pending": {
+              "title": "Pending",
+              "type": "integer"
+            },
+            "under_review": {
+              "title": "Under Review",
+              "type": "integer"
+            },
+            "resolved": {
+              "title": "Resolved",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "pending",
+            "under_review",
+            "resolved"
+          ],
+          "title": "Summary",
+          "type": "object"
+        },
+        "example": {},
+        "execution": "host",
+        "confirmation": "none"
+      }
+    ]
+  }
+]
