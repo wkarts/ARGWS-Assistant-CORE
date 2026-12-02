@@ -1,0 +1,10 @@
+# Run alongside one host installation. Only that host's backend should join
+# this dedicated internal network; proxy /panel on the host's own origin.
+services:
+  core:
+    ports: !reset []
+    networks:
+      - assistant
+networks:
+  assistant:
+    internal: true
