@@ -1,3 +1,10 @@
+# Assistant Core · IA integrada
+
+A versão 0.4 acrescenta conversa com GPT pela API OpenAI, avatar móvel, anexos no
+compositor e transcrição opcional. O Core é distribuído em imagem própria no GHCR,
+com SDK e contratos versionados para os hospedeiros. Leia [instalação, contrato e
+limites desta entrega](docs/AI-INTEGRATION.md). O contrato v1 permanece compatível.
+
 # Assistant Core 0.3.0
 
 Núcleo genérico para aplicações com sessão e permissões próprias. Os adaptadores publicam ações tipadas; o Core autentica a instalação e autoriza cada ação. O host prepara a prévia, obtém a confirmação do operador e executa seu serviço de negócio. Dados fiscais, escolares e financeiros permanecem no host.
