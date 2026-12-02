@@ -84,6 +84,30 @@ def approve(engine, ctx, row):
     return engine.approve(ctx, row['id'], row['revision'], row['preview_hash'], True, 'Conferência do estoque fictício')
 
 
+def test_authorization_precedes_validation_and_native_lookup_gets_typed_arguments(env):
+    engine, ctx = env
+    original = engine.host.authorize
+    checked = []
+    def authorize(context, operation, arguments=None):
+        live = original(context, operation, arguments)
+        if arguments is not None:
+            assert isinstance(arguments['quantity'], int)
+            checked.append(arguments)
+        return live
+    engine.host.authorize = authorize
+    for arguments in ({}, {'quantity': 'malformed'}, {'quantity': -1}):
+        with pytest.raises(Fault) as error:
+            engine.prepare(ctx, 'stock.adjust', arguments, 'attempt001')
+        assert error.value.code == 'invalid_arguments'
+    assert checked == []
+    prepared(engine, ctx)
+    assert checked == [{'quantity': 12}]
+    engine.host.allowed.remove(ctx.principal)
+    with pytest.raises(Fault) as error:
+        engine.prepare(ctx, 'stock.adjust', {}, 'attempt002')
+    assert error.value.code == 'forbidden'
+
+
 def test_private_scope_and_installation_are_not_client_entitlements(env, tmp_path):
     engine, ctx = env
     row = prepared(engine, ctx)
