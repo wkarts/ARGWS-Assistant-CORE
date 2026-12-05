@@ -28,7 +28,7 @@ def package(destination):
                 archive.writestr(entry, source.read_bytes())
     checksum = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(target.suffix+'.sha256').write_text(checksum+'  '+target.name+'\n')
-    print(json.dumps({'version': '0.7.0', 'revision': revision, 'sha256': checksum, 'artifact': str(target)}))
+    print(json.dumps({'version': '0.7.1', 'revision': revision, 'sha256': checksum, 'artifact': str(target)}))
 
 
 if __name__ == '__main__':

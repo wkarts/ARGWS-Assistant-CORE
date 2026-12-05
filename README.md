@@ -1,72 +1,58 @@
-# Assistant Core · IA integrada
+# Assistant Core
 
-A versão 0.4 acrescenta conversa com GPT pela API OpenAI, avatar móvel, anexos no
-compositor e transcrição opcional. O Core é distribuído em imagem própria no GHCR,
-com SDK e contratos versionados para os hospedeiros. Leia [instalação, contrato e
-limites desta entrega](docs/AI-INTEGRATION.md). O contrato v1 permanece compatível.
+Núcleo compartilhado do agente integrado ao **Escriture** e ao **PIGE360**. O Core é a origem única do motor, dos parâmetros, do chat, da gravação de voz e dos artefatos de integração. Os adaptadores mantêm sessão, permissões, dados e operações de negócio em cada aplicação.
 
-# Assistant Core 0.3.0
+[Releases e pacotes](https://github.com/wkarts/ARGWS-Assistant-CORE/releases) · [Builds e validações](https://github.com/wkarts/ARGWS-Assistant-CORE/actions) · [Instalação e contrato](docs/AI-INTEGRATION.md) · [SDK integrado](docs/EMBEDDED.md)
 
-Núcleo genérico para aplicações com sessão e permissões próprias. Os adaptadores publicam ações tipadas; o Core autentica a instalação e autoriza cada ação. O host prepara a prévia, obtém a confirmação do operador e executa seu serviço de negócio. Dados fiscais, escolares e financeiros permanecem no host.
+## Recursos atuais do agente
 
-## Distribuição integrada (padrão)
+| Recurso | Comportamento |
+|---|---|
+| Parâmetros | Lista de modelos consultada na API com a chave configurada, busca e atualização da lista. Modelos de conversa e transcrição são selecionados separadamente; salvar aplica a seleção. |
+| Identidade | Interface neutra, sem marca do fornecedor. O cabeçalho identifica o modelo selecionado. A integração do provedor fica em um adaptador no backend. |
+| Mensagens | A mensagem aparece imediatamente com estado de envio, tempo decorrido e acompanhamento da resposta na conversa aberta. Reenvios preservam a chave idempotente. |
+| Anexos | Arquivos visíveis no compositor, progresso real de transferência, confirmação, erro e possibilidade de nova tentativa. Os originais permanecem no host. |
+| Voz | Indicador de gravação e duração. Concluir para a captura e inicia a transcrição automaticamente; o texto fica editável no compositor, preservando o rascunho, antes de enviar. Cancelar interrompe a captura. |
+| Operações | Prévia, confirmação explícita, execução pelos serviços nativos, fila recuperável e acompanhamento do resultado. |
+| Acesso | Login da aplicação, permissões e contexto por usuário e instalação. Não há conta adicional do agente. |
 
-O Core vem incluído na imagem/pacote do PIGE360 e do Escriture, com versão e integridade fixadas. Não exige servidor central, instalação avulsa, conta adicional ou acesso ao registro após obter o pacote. O SDK 2.0 mantém estado privado por instalação, contexto e usuário, propostas, aprovação explícita, fila recuperável, anexos e avisos privados. Consulte [contrato, instalação, backup e limites de aceite](docs/EMBEDDED.md). Os testes dos hosts e suas matrizes determinam a cobertura; não há declaração de conclusão integral.
+A lista contém os modelos retornados para a credencial, não uma relação fixa nem uma garantia de compatibilidade de todos eles. Para conversar, selecione um modelo com suporte às ferramentas exigidas; para voz, um modelo de transcrição. O modelo escolhido é usado sem substituição silenciosa. A arquitetura admite adaptadores de provedores, mas somente o adaptador documentado está implementado: neutralidade visual não significa que todos os provedores já estejam disponíveis. Consulte [modelos e parâmetros](docs/MODEL-SELECTION.md) e [chat e transcrição](docs/LIVE-CHAT.md).
 
-## Integrações legadas v1
+## Distribuição e compatibilidade
 
-| Adaptador | Consultas | Operação confirmada |
-|---|---|---|
-| Escriture | Pendências de XML e prévia de escrituração | Escrituração fiscal de documentos conferidos, com prévia persistente, expiração, ACL, bloqueios, controle de versão e idempotência nativos |
-| PIGE360 | Matrículas, pendências documentais e simulação de cobrança | Cobrança interna ou enfileiramento Pix/boleto pelo serviço nativo, com prévia persistente, confirmação, revalidação de pagador/configuração, auditoria e idempotência |
-| Outras aplicações | Catálogo JSON ou implementação de `ApplicationAdapter` | Mesmo contrato; o adaptador do host deve implementar suas regras, confirmação e transação |
+A linha atual usa **SDK 0.7.1**, protocolo privado **1.0** e manifesto de integridade **2.0**. Esses números identificam contratos diferentes. `VERSION` e os manifestos dos pacotes identificam a revisão entregue.
 
-Registrar um contrato não implementa a integração de uma aplicação nova e não concede acesso. A execução não aceita SQL, shell, URLs, importação de funções, nomes de módulos ou credenciais fornecidas pelo navegador. O Core não abre conexões aos bancos dos hosts.
+Cada host inclui uma cópia verificada do SDK. Em Docker, instala também o serviço privado `assistant-core`, sem porta pública, com imagem fixada por digest e estado exclusivo da instalação. SDK e imagem são vinculados à mesma revisão pelo `deploy/assistant-image.lock.json` do host. No perfil desktop suportado pelo host, o mesmo SDK executa integrado ao processo.
 
-## Instalação separada legada v1 (opcional)
+**Os arquivos visuais são sempre os do SDK empacotado na aplicação.** Um serviço antigo em execução não pode substituir o chat novo por arquivos antigos. A configuração verifica a compatibilidade do serviço e informa quando aplicação e agente precisam ser atualizados juntos. Não existe troca automática de provedor quando um serviço falha.
 
-Python 3.12 ou Docker Compose V2. Copie `.env.example` para `.env`, proteja suas permissões e configure uma política explícita. Execute `docker compose up --build -d --wait`. O volume `core_state` preserva nonces, revogações e auditoria; a imagem executa como UID 10001 e o sistema de arquivos é somente leitura. Sem hosts configurados, o serviço permanece fechado.
+Credenciais permanecem no backend. Resultados e análises exigem autorização explícita para compartilhamento; a permissão pode ser revogada. Os originais não são enviados pelo fluxo de conversa. Operações fiscais, escolares e financeiras continuam sujeitas às regras e confirmações da aplicação. Consulte [isolamento, backup e contratos](docs/EMBEDDED.md).
 
-O modo central publica somente `127.0.0.1:48160`; a origem acessada pelos hosts deve ter TLS válido. O modo privado usa `docker compose -f compose.yaml -f compose.native.yaml up -d`, sem porta publicada, na rede interna `assistant`. Conecte somente os backends autorizados. No Escriture o alias é `core`; no PIGE360 configure o alias `assistant-core` nessa rede. Não disponibilize o endpoint do Core diretamente ao navegador.
+## Ordem obrigatória de entrega
 
-`GET /health/live` verifica o processo. `GET /health/ready` exige hosts e estado persistente acessível. Operações de escrita não são autorizadas sem persistência. O arquivo SQLite deve estar em disco local; réplicas em máquinas diferentes exigem um backend de estado compartilhado, que não faz parte desta implementação.
+1. Implementar e validar a mudança no **Core**, incluindo seu README; fazer o merge em `develop` primeiro.
+2. Aguardar a publicação aprovada do Core, com SDK, imagem, digest, revisão e evidência do pipeline.
+3. Atualizar SDK, trava de integridade, imagem e README no **Escriture** e no **PIGE360**; executar os testes de cada integração e então fazer os merges.
+4. Aguardar a publicação das aplicações. No servidor, atualizar o Compose instalado com a imagem do Core prevista nessa release e recriar os serviços da aplicação e do agente, preservando credenciais e volumes.
+5. Recarregar a aplicação e verificar o modelo, os textos, o envio, os anexos e a gravação na interface em uso. Merge, publicação e atualização do servidor são etapas distintas.
 
-## Identidade por aplicação e instalação
+Atualizar apenas a imagem do aplicativo não altera o digest do serviço do agente gravado em um Compose antigo. Reiniciar um contêiner também não troca sua imagem. Use os pacotes correspondentes à mesma release e confira a versão realmente executada. O pipeline não faz deploy nos servidores das instalações.
 
-A política `CORE_HOSTS_JSON` fica no ambiente privado do servidor. Cada instalação usa um segredo independente de 32 a 512 bytes, referenciado por uma variável `CORE_HOST_*_SECRET`. Exemplo de estrutura, sem segredo:
+## Publicação automática
 
-```json
-{"escriture":{"installations":{"escritorio-a":{"secret_env":"CORE_HOST_ESCRITURA_A_SECRET","tenants":{"escritorio-a:1":{"admin":["catalog","knowledge","action:xml_pending","action:bookkeeping_preview","action:book_document"]}}}}},"pige":{"installations":{"escola-a":{"secret_env":"CORE_HOST_PIGE_A_SECRET","tenants":{"escola-a:ALIAS_DA_ESCOLA":{"admin":["catalog","knowledge","action:summary","action:charge_preview","action:create_charge"]}}}}}}
-```
+PRs de trabalho passam por testes Python, navegador desktop/móvel e serviço Docker antes da integração em `develop`. PRs do próprio repositório podem gerar imagens candidatas por número e SHA, sem alterar os canais publicados.
 
-O JWT HS256 leva `kid` com o identificador da instalação. `tenant` e `sub` devem começar por `<instalação>:`. Claims: `iss` aplicação, `aud=assistant-core`, `sub`, `tenant`, `role`, `scope`, `iat`, `exp`, `jti` UUID v4. Validade máxima de 60 segundos; novo `jti` por chamada. O Core verifica assinatura, instalação, tenant, papel, finalidade, expiração e replay. Escopos não aceitam curingas. A política legada com `secret_env` e `tenants` diretamente sob a aplicação continua válida para JWT sem `kid`.
+Após o merge, `develop` publica pré-release, imagem GHCR, SDK, digest e pacote offline. A automação abre ou reutiliza uma única PR `develop → main`, autoriza o CI do bot para a revisão publicada, espera os testes e promove o SHA exato. Falha, conflito, revisão solicitando alterações ou proteção de branch interrompem a promoção. Nenhuma proteção é removida.
 
-No Escriture, `ESCRITURA_ASSISTANT_KEY_ID` deve ser igual a `ESCRITURA_ASSISTANT_INSTALLATION` quando usar chaves por instalação. No PIGE360 use `python -m app.assistant_core_admin provision ... --installation-id escola-a` e obtenha os aliases pelo comando `aliases`. Nunca envie o segredo por chat ou argumento de linha de comando.
+A release estável promove o mesmo digest validado e publica a versão SemVer e os aliases `main` e `latest`. Um despacho explícito inicia a publicação após o merge feito pelo token do Actions. Veja [permissões, recuperação e rollback](docs/AI-INTEGRATION.md#git-flow-atualizações-e-rollback).
 
-## Contrato de execução
+## Integração de outras aplicações
 
-1. `GET /v1/contracts`, token `scope=catalog`: descobre somente ações concedidas.
-2. `POST /v1/authorizations/{app}/{action}`, corpo `{}`, token `scope=action:<id>`: autoriza uma ação específica. Retorna `authorized`, `mode`, `execution=host` e `confirmation`.
-3. O host revalida sessão, contexto e ACL após a chamada. Para `mode=write`, a prévia e a confirmação são etapas distintas. A confirmação usa o mesmo identificador e hash, exige consentimento explícito e verifica novamente permissões, expiração e estado dos registros.
-4. O host grava a alteração e o recibo idempotente na mesma transação. Efeitos externos são enfileirados pelo mecanismo nativo. **Enfileiramento não significa emissão concluída.**
+Implemente o adaptador nativo com catálogo de operações tipadas, resolução da sessão e do contexto, persistência, prévia e confirmação. Registrar um contrato não implementa o serviço de negócio nem concede acesso. O Core não aceita SQL, shell, URLs arbitrárias ou credenciais enviadas pelo navegador para executar ações.
 
-`POST /v1/actions/...` continua devolvendo 409 para ações de host. O catálogo não substitui a autorização por ação. O Core recebe apenas identidade e escopo; nenhum conteúdo da prévia é enviado. A auditoria de autenticação registra app, tenant, sujeito, escopo e decisão, limitada aos últimos 10.000 eventos; o histórico de negócio fica nos hosts. Não se trata de um arquivo permanente de auditoria fiscal.
+Os contratos de autorização v1 continuam disponíveis para integrações legadas. Sua instalação e políticas são independentes do serviço privado de conversa. Consulte [contrato integrado](docs/EMBEDDED.md), [integração por API](docs/AI-INTEGRATION.md) e [exemplo de contrato](examples/inventory-contract.json).
 
-Para revogar um sujeito: `python -m core.state /state/core.sqlite revoke APP TENANT SUB`. Revogue também no sistema de origem. A proteção contra replay permanece após reinícios.
-
-## Adicionar uma aplicação
-
-Implemente `ApplicationAdapter.describe()` ou monte um JSON com uma lista de `ApplicationContract` e configure `CORE_CONTRACTS_FILE` com seu caminho no contêiner. O exemplo [estoque](examples/inventory-contract.json) publica uma leitura. A política precisa liberar `catalog` e `action:summary` separadamente. Implemente a leitura no backend da aplicação e valide sua saída contra o esquema publicado.
-
-Contratos são provisionados no servidor, nunca por HTTP ou pelo browser. IDs duplicados, esquemas inválidos, exemplos inválidos, referências externas e ações de escrita sem `confirmation=required` impedem a inicialização. Um adaptador novo não exige alterar o roteamento ou a autenticação do Core. Para adicionar arquivos ao contêiner, use mounts somente para leitura.
-
-## Conhecimento e IA
-
-`core/operational-knowledge.json` contém instruções sobre os fluxos implementados, com ID e revisão. Uma base própria pode ser montada via `CORE_KNOWLEDGE_FILE`. A recuperação local filtra aplicação e tenant. Ausência de evidência gera uma resposta explícita; não inventa orientação tributária. As fontes operacionais incluídas não são enviadas a provedores externos.
-
-O provedor opcional `CORE_KNOWLEDGE_PROVIDER=openai` usa `CORE_OPENAI_MODEL` e `OPENAI_API_KEY` no backend. Somente trechos globais marcados `provider_allowed=true` são enviados à Responses API. A pergunta livre e fontes de tenant ficam locais. `store:false` não é promessa de retenção zero. Falhas e respostas inválidas retornam os trechos locais; não executam ferramentas. O perfil de rede privada não permite chamadas externas.
-
-## Validação e compatibilidade
+## Desenvolvimento e validação
 
 ```sh
 python -m pip install -r requirements-test.txt
@@ -74,8 +60,6 @@ python -m pytest -q
 python scripts/smoke.py
 ```
 
-Os testes cobrem uma terceira aplicação sem mudança no Core, chaves por instalação, replay e revogação após reinício, escopos, esquemas, confirmação obrigatória e o modo demonstrativo isolado. Os repositórios Escriture e PIGE360 executam testes de seus serviços, transações, interfaces e interoperabilidade. Os binários Docker e Chromium são validados na CI; não é feita implantação em servidores de clientes.
+Os testes incluem isolamento, permissões, integridade, replay, recuperação, modelos, envio e transcrição. CI valida Docker e navegador; os hosts validam seus serviços e transações. Fixtures de provedores não comprovam chamadas a uma API paga ou homologação fiscal/escolar.
 
-`CORE_MODE=demo` mantém somente o laboratório antigo, com três tokens distintos (`CORE_DEMO_OPERATOR_TOKEN`, `CORE_DEMO_REVIEWER_TOKEN`, `CORE_DEMO_OTHER_TENANT_TOKEN`) e dados fictícios. `/panel` é o painel desse laboratório. A interface operacional usa login e componentes nativos dos hosts. Tokens demo não autorizam operações reais.
-
-O fluxo de empacotamento por canal exige branches protegidas. `develop` prepara artefato de pré-release; `main` exige promoção a partir de `develop`. Ele não publica GHCR nem instala em VPS. Para rollback, desative a integração nos hosts e revogue as chaves. Preserve os volumes e recibos de operações já confirmadas.
+Toda mudança de recurso, configuração, compatibilidade ou publicação deve atualizar este README e, ao integrar, os READMEs dos dois hosts. A documentação precisa distinguir o que foi implementado, publicado e verificado na instalação.
