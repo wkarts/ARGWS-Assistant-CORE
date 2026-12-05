@@ -40,6 +40,9 @@ try{
   await page.screenshot({path:`dist/ui/chat-${width}.png`});
   await page.getByRole('button',{name:'Mais opções do assistente'}).click();
   assert.equal(await page.getByLabel('Operação autorizada').isVisible(),true);
+  await page.getByLabel('Operação autorizada').selectOption('test.list');
+  assert.equal(await page.evaluate(()=>{document.querySelector('.argws-share input').click();return document.querySelector('.argws-editor button').disabled;}),true);
+  await page.waitForFunction(()=>!document.querySelector('.argws-editor button').disabled);
   await page.getByRole('button',{name:'Voltar à conversa'}).click();
   const avatar=page.getByRole('button',{name:'Abrir assistente',exact:true});
   // Default placement stays at the CSS corner across orientation/viewport changes.
