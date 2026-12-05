@@ -116,6 +116,7 @@ function mount(element,options){
   const items=[...attachments,...receivedFiles.values()];files.replaceChildren();
   for(const attachment of items){if(!selection.has(attachment.id))selection.set(attachment.id,false);const chip=node('label',undefined,'argws-file-chip'),check=node('input');check.type='checkbox';check.checked=selection.get(attachment.id);check.onchange=()=>selection.set(attachment.id,check.checked);chip.append(check,node('span',attachment.name+' · '+Math.ceil(attachment.size/1024)+' KB'));files.append(chip);}
   if(items.length)files.append(button('Analisar seleção',()=>run(async()=>{const ids=[...selection].filter(([,v])=>v).map(([id])=>id);if(!ids.length)throw Error('Selecione os anexos que deseja analisar.');const result=await request('/attachments/analyze','POST',{ids});timeline.append(drawAnalysis(result));timeline.scrollTop=timeline.scrollHeight;})));
+  syncComposer();
  }
 
  function errorText(text){if(!alive)return;error.hidden=!text;error.textContent=text;}
