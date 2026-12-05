@@ -3,6 +3,11 @@ on:
   push:
     branches: [develop, main]
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Commit exato de main que a promoção solicitou publicar
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -28,8 +33,10 @@ jobs:
       - name: Validar Git Flow e calcular SemVer
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
+          if [[ -n "$EXPECTED_SHA" ]]; then test "$EXPECTED_SHA" = "$GITHUB_SHA"; fi
           bump=patch
           source_sha="$GITHUB_SHA"
           if [[ "$GITHUB_REF_NAME" == main ]]; then
@@ -144,10 +151,11 @@ jobs:
     needs: release
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -177,9 +185,10 @@ jobs:
           private-key: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
           owner: wkarts
           repositories: ARGWS-Assistant-CORE
-          permission-contents: read
+          permission-contents: write
           permission-pull-requests: write
-      - name: Abrir ou reconciliar a PR develop para main
+          permission-actions: write
+      - name: Autorizar CI, mesclar release validada e publicar main
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-        run: python scripts/release_pr.py
+        run: python scripts/promote_release.py

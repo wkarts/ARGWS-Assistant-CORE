@@ -3,6 +3,7 @@ import pytest
 
 from scripts.release_pr import MARKER, REPOSITORY, reconcile
 from scripts.release_version import select
+from scripts.promote_release import promote
 
 HEAD = 'a' * 40
 BASE = 'b' * 40
@@ -123,3 +124,149 @@ def test_conflicting_existing_pr_is_preserved(fault):
 def test_stable_semver_follows_release_increment(bump, version):
     assert select('0.4.0', ['0.4.0', '0.4.0-dev.2.gaaaaaaaaaaaa'], 'main', 12, HEAD, bump) == version
     assert select('0.4.0', [], 'develop', 12, HEAD) == TAG
+
+
+MERGE = 'd' * 40
+TREE = 'e' * 40
+
+
+class Promotion(Repository):
+    def __init__(self):
+        super().__init__()
+        self.runs = [{'id': 10, 'event': 'pull_request', 'head_sha': HEAD, 'head_branch': 'develop',
+                      'head_repository': {'full_name': REPOSITORY}, 'pull_requests': [{'number': 4}],
+                      'actor': {'login': 'github-actions[bot]'}, 'status': 'completed', 'conclusion': 'success'}]
+        self.stable_runs = []
+        self.reviews = []
+        self.merge_tree = TREE
+        self.merge_state = 'clean'
+        self.dispatch_error = False
+
+    def pages(self, path):
+        if path.endswith('/reviews'):
+            return deepcopy(self.reviews)
+        if 'state=closed' in path:
+            return deepcopy([p for p in self.prs if p.get('merged_at')])
+        if path.startswith('/pulls?'):
+            return deepcopy([p for p in self.prs if not p.get('merged_at')])
+        return super().pages(path)
+
+    def api(self, path, method='GET', data=None):
+        if method == 'GET':
+            if path.startswith('/compare/'):
+                return {'ahead_by': self.ahead}
+            if path == '/pulls/4':
+                return deepcopy(self.prs[0] | {'mergeable_state': self.merge_state})
+            if path.startswith('/git/commits/'):
+                return {'tree': {'sha': self.merge_tree if path.endswith(MERGE) else TREE}}
+            if path.startswith('/actions/workflows/ci.yml/runs?'):
+                return {'workflow_runs': deepcopy(self.runs)}
+            if path.startswith('/actions/workflows/docker-publish.yml/runs?'):
+                return {'workflow_runs': deepcopy(self.stable_runs)}
+        if method == 'POST' and path == '/pulls':
+            pr = super().api(path, method, data)
+            self.prs[0].update(state='open', draft=False, mergeable=True, merge_commit_sha=MERGE)
+            return pr
+        if method == 'POST' and path == '/actions/runs/10/approve':
+            self.writes.append((method, path, data))
+            self.runs[0]['conclusion'] = 'success'
+            return {}
+        if method == 'PUT' and path == '/pulls/4/merge':
+            self.writes.append((method, path, data))
+            assert data == {'sha': HEAD, 'merge_method': 'merge'}
+            self.prs[0].update(merged_at='2026-12-05T00:00:00Z', state='closed')
+            self.base, self.ahead = MERGE, 0
+            return {'merged': True, 'sha': MERGE}
+        if path == '/actions/workflows/docker-publish.yml/dispatches':
+            self.writes.append((method, path, data))
+            if self.dispatch_error:
+                self.dispatch_error = False
+                raise RuntimeError('dispatch uncertain')
+            self.stable_runs = [{'head_sha': MERGE, 'status': 'queued'}]
+            return None
+        return super().api(path, method, data)
+
+
+def advance(repo, **kwargs):
+    return promote(repo, HEAD, attempts=2, pause=lambda _: None, **kwargs)
+
+
+def test_trusted_ci_is_approved_then_exact_merge_and_explicit_publication_are_idempotent():
+    repo = Promotion()
+    repo.runs[0]['conclusion'] = 'action_required'
+    assert advance(repo)['status'] == 'publication_requested'
+    assert [path for _, path, _ in repo.writes] == [
+        '/pulls', '/actions/runs/10/approve', '/pulls/4/merge',
+        '/actions/workflows/docker-publish.yml/dispatches']
+    assert repo.writes[-1][2] == {'ref': 'main', 'inputs': {'expected_sha': MERGE}}
+    assert advance(repo)['status'] == 'publishing'
+    assert len(repo.writes) == 4
+
+
+@pytest.mark.parametrize('conclusion', ['failure', 'timed_out', 'cancelled', 'skipped'])
+def test_failed_or_skipped_ci_never_merges(conclusion):
+    repo = Promotion()
+    repo.runs[0]['conclusion'] = conclusion
+    with pytest.raises(RuntimeError, match='CI da release não aprovado'):
+        advance(repo)
+    assert [path for _, path, _ in repo.writes] == ['/pulls']
+
+
+@pytest.mark.parametrize('fault', ['repository', 'sha', 'branch', 'pr', 'actor'])
+def test_unrelated_or_untrusted_ci_is_never_approved(fault):
+    repo = Promotion()
+    run = repo.runs[0]
+    run['conclusion'] = 'action_required'
+    if fault == 'repository': run['head_repository']['full_name'] = 'foreign/repository'
+    if fault == 'sha': run['head_sha'] = 'f' * 40
+    if fault == 'branch': run['head_branch'] = 'feature/untrusted'
+    if fault == 'pr': run['pull_requests'][0]['number'] = 55
+    if fault == 'actor': run['actor']['login'] = 'other-user'
+    with pytest.raises(RuntimeError):
+        advance(repo)
+    assert [path for _, path, _ in repo.writes] == ['/pulls']
+
+
+@pytest.mark.parametrize('fault', ['tree', 'protection', 'review'])
+def test_conflicts_branch_protections_and_review_requests_remain_enforced(fault):
+    repo = Promotion()
+    if fault == 'tree': repo.merge_tree = 'f' * 40
+    if fault == 'protection': repo.merge_state = 'blocked'
+    if fault == 'review': repo.reviews = [{'state': 'CHANGES_REQUESTED', 'user': {'login': 'reviewer'}}]
+    with pytest.raises(RuntimeError):
+        advance(repo)
+    assert [path for _, path, _ in repo.writes] == ['/pulls']
+
+
+def test_new_develop_revision_stops_pending_promotion():
+    repo = Promotion()
+    repo.runs[0]['status'], repo.runs[0]['conclusion'] = 'in_progress', None
+    result = promote(repo, HEAD, attempts=2, pause=lambda _: setattr(repo, 'head', 'f' * 40))
+    assert result['status'] == 'stale'
+    assert [path for _, path, _ in repo.writes] == ['/pulls']
+
+
+def test_latest_ci_failure_cannot_be_replaced_by_an_older_success():
+    repo = Promotion()
+    repo.runs.append(deepcopy(repo.runs[0]) | {'id': 11, 'conclusion': 'failure'})
+    with pytest.raises(RuntimeError, match='CI da release não aprovado'):
+        advance(repo)
+    assert len(repo.writes) == 1
+
+
+def test_dispatch_failure_can_resume_after_merge_without_second_merge():
+    repo = Promotion()
+    repo.dispatch_error = True
+    with pytest.raises(RuntimeError, match='dispatch uncertain'):
+        advance(repo)
+    assert advance(repo)['status'] == 'publication_requested'
+    assert sum(path.endswith('/merge') for _, path, _ in repo.writes) == 1
+
+
+def test_existing_stable_release_is_not_republished():
+    repo = Promotion()
+    advance(repo)
+    repo.releases.append({'target_commitish': MERGE, 'prerelease': False, 'draft': False})
+    writes = deepcopy(repo.writes)
+    assert advance(repo)['status'] == 'published'
+    assert repo.writes == writes
