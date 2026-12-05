@@ -140,3 +140,27 @@ Fontes de protocolo consultadas em 2026-12-02:
 - https://developers.openai.com/api/docs/guides/conversation-state
 - https://developers.openai.com/api/docs/guides/speech-to-text
 - https://developers.openai.com/plugins/quickstart
+
+## SDK 0.5 — destino da operação e consentimento da conversa
+
+O contexto autenticado continua sendo definido pelo host. O adaptador pode declarar
+um campo tipado `scope` nas operações para resolver empresa, estabelecimento e período
+do pedido, sem alterar a sessão. O host deve validar as permissões do destino em cada
+consulta, prévia, aprovação, execução, retomada e download. O Core não interpreta IDs
+como autorização. Propostas e respostas continuam privadas na conversa de origem.
+
+`PUT /conversation/data-sharing` recebe `id`, `revision`, `enabled` e `confirmed=true`.
+A escolha começa desativada, pertence ao usuário/contexto/conversa e pode ser revogada.
+Mudanças na configuração de IA invalidam a escolha anterior. Revogação durante a
+inferência interrompe os próximos passos. Anexos originais não são enviados por isso.
+O `share_data` por mensagem continua compatível com integrações anteriores.
+
+Uma prévia pode informar `summary.can_execute=false` para apresentar pendências sem
+habilitar aprovação de uma operação vazia. A geração de vários artefatos pode retornar
+`periods: [{period, result: {download, artifact}}]`; o painel oferece cada download.
+A conversa permite até 20 chamadas tipadas em 10 rodadas, sempre sem ferramenta de
+aprovação e mantendo limites de mensagem, resposta e validação de acesso.
+
+Validação: `pytest` (74 testes), `scripts/browser.sh` (Chromium desktop/móvel), sem
+API paga. Não comprova cobertura funcional de um hospedeiro; essa evidência pertence
+aos testes e à matriz do adaptador.
