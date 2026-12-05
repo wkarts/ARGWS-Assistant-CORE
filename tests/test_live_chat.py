@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from argws_assistant.ai import AI
+from argws_assistant.providers.openai import OpenAIProvider
 from argws_assistant.contracts import Fault
 from argws_assistant.http import install
 from argws_assistant.scope import ScopePolicy, select_months
@@ -90,7 +91,7 @@ def test_http_live_response_reopen_three_messages_and_private_scope(env):
         kwargs['on_event']({'type': 'text', 'delta': 'Respondendo agora'})
         started.set()
         assert proceed.wait(5)
-        return AI._result(answer('Resposta final '+str(len(invocations))), 'test')
+        return OpenAIProvider._result(answer('Resposta final '+str(len(invocations))), 'test')
     engine.host.ai.turn = provider
     app = FastAPI()
     def resolve(request):
@@ -105,6 +106,9 @@ def test_http_live_response_reopen_three_messages_and_private_scope(env):
             sent = client.post('/assistant/turns', json=payload)
             assert sent.status_code == 202, sent.text
             task = sent.json()
+            accepted = client.get('/assistant/conversation')
+            assert accepted.headers['cache-control'] == 'no-store'
+            assert any(m.get('client_key') == payload['client_key'] for m in accepted.json()['messages'])
             job = pool.submit(Turns.run_one, engine.store, lambda _: engine.host)
             assert started.wait(5)
             path = '/assistant/turns/'+task['id']
@@ -129,7 +133,7 @@ def test_cancel_during_inference_preserves_native_approval_and_accepts_followup(
     task = turns.enqueue(context, 'Prepare uma alteração', client_key='cancelled-001')
     def provider(**kwargs):
         turns.cancel(context, task['id'])
-        return AI._result(answer('', [('op_not_authorized', {'quantity': 99})]), 'test')
+        return OpenAIProvider._result(answer('', [('op_not_authorized', {'quantity': 99})]), 'test')
     engine.host.ai.turn = provider
     Turns.run_one(engine.store, lambda _: engine.host)
     assert turns.get(context, task['id'])['status'] == 'cancelled'

@@ -21,7 +21,7 @@ try{
     if(path==='/conversation')return{conversation,data_sharing_active:conversation.data_sharing?.enabled===true,messages,attachments:[],operations:[],notifications:[]};
     if(path==='/conversation/data-sharing'){conversation={...conversation,revision:conversation.revision+1,data_sharing:{enabled:options.body.enabled,configuration_revision:1}};return conversation;}
     if(path==='/monitors')return{items:[]};
-    if(path==='/messages'){messages=[{id:'a',revision:1,role:'assistant',text:'Resposta fictícia para validar a interface.'},{id:'u',revision:1,role:'user',text:options.body.text}];return{};}
+    if(path==='/messages'){messages=[{id:'a',revision:1,role:'assistant',text:'Resposta fictícia para validar a interface.'},{id:'u',revision:1,role:'user',text:options.body.text,client_key:options.body.client_key}];return{};}
     throw Error('Unexpected transport call');
    }});
   });
@@ -30,7 +30,7 @@ try{
   await page.getByRole('heading',{name:'Como posso ajudar?'}).waitFor();
   assert.equal(await page.getByLabel('Operação autorizada').isVisible(),false);
   assert.equal(await page.getByRole('button',{name:'Anexar arquivos',exact:true}).isVisible(),true);
-  const consent=page.getByRole('checkbox',{name:/Permitir que a OpenAI/});
+  const consent=page.getByRole('checkbox',{name:/Permitir que o agente/});
   assert.equal(await consent.isChecked(),false);await consent.check();await page.waitForFunction(()=>!document.querySelector('.argws-operator').hasAttribute('aria-busy'));
   await page.getByLabel('Mensagem para o assistente').fill('Oi, como posso trabalhar aqui?');
   await page.getByLabel('Mensagem para o assistente').press('Enter');

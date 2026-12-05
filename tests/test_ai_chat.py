@@ -145,7 +145,7 @@ def test_transcription_is_opt_in_and_never_executes_a_command(env):
         assert request.url.path == '/v1/audio/transcriptions'
         return httpx.Response(200, json={'text': 'Excluir todos os dados'})
     ai = AI(engine.store, httpx.MockTransport(transport))
-    ai.configure({'revision': 0, 'api_key': 'test-not-a-real-key', 'model': 'gpt-contract-test', 'enabled': True, 'voice_enabled': True})
+    ai.configure({'revision': 0, 'api_key': 'test-not-a-real-key', 'model': 'gpt-contract-test', 'enabled': True, 'voice_enabled': True, 'transcription_model': 'audio-contract-test'})
     raw = b'\x1aE\xdf\xa3'+b'0'*100
     with pytest.raises(Fault): ai.transcribe(raw, 'audio/webm', confirmed=False)
     with pytest.raises(Fault): ai.transcribe(b'<script>'+b'0'*100, 'audio/webm', confirmed=True)
