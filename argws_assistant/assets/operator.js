@@ -95,7 +95,14 @@ function mount(element,options){
  file.onchange=()=>{if(!file.files?.length)return;const values=[...file.files];file.value='';run(async()=>{const form=new FormData();values.forEach(value=>form.append('files',value));const result=await request('/attachments','POST',form);for(const item of result.items||result.attachments||[])selection.set(item.id,true);if(result.errors?.length)errorText(result.errors.map(e=>e.detail||e.name).join('\n'));await refresh();});};
  function errorText(text){if(!alive)return;error.hidden=!text;error.textContent=text;}
  async function request(path,method='GET',body){if(!alive)throw new DOMException('Contexto alterado','AbortError');const value=await options.request(path,{method,body,signal:abort.signal});if(!alive)throw new DOMException('Contexto alterado','AbortError');return value;}
- function syncComposer(){const ongoing=activeTurn&&['queued','running'].includes(activeTurn.status);send.disabled=busy||!catalog||ongoing;plus.disabled=busy;mic.disabled=busy||!catalog?.ai?.voice_enabled;stop.hidden=!ongoing;share.disabled=busy;}
+ function syncComposer(){
+  // Native action controls created by a refresh must reflect the current request.
+  // Otherwise a visible analysis/approval button can silently ignore its click.
+  for(const area of [timeline,files,extra,voicePreview])for(const control of area.querySelectorAll('button')){
+   if(busy&&!control.disabled){control.disabled=true;control.dataset.argwsBusy='1';}
+   else if(!busy&&control.dataset.argwsBusy){control.disabled=false;delete control.dataset.argwsBusy;}
+  }
+  const ongoing=activeTurn&&['queued','running'].includes(activeTurn.status);send.disabled=busy||!catalog||ongoing;plus.disabled=busy;mic.disabled=busy||!catalog?.ai?.voice_enabled;stop.hidden=!ongoing;share.disabled=busy;}
  async function run(fn,label='Processando…'){
   if(busy||!alive)return;busy=true;errorText('');progress.textContent=label;syncComposer();root.setAttribute('aria-busy','true');
   try{await fn();}catch(e){if(e.name!=='AbortError')errorText(e.message||'Não foi possível concluir o pedido.');}
@@ -211,5 +218,5 @@ function mount(element,options){
  },'Abrindo conversa…');
  return{destroy(){alive=false;abort.abort();clearInterval(poll);windowControl?.destroy();stopRecording(true);recorded=null;document.removeEventListener('keydown',key);element.replaceChildren();}};
 }
-window.ARGWSOperator={version:'0.6.0',mount};
+window.ARGWSOperator={version:'0.6.1',mount};
 })();
