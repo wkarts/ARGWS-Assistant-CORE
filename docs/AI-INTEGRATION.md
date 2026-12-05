@@ -1,4 +1,4 @@
-# Assistant Core 0.4 · conversa por API e distribuição OCI
+# Assistant Core · conversa por API e distribuição OCI
 
 O repositório Core é a origem única do motor, painel de conversa, avatar móvel,
 transcrição, SDK de integração e imagem `ghcr.io/wkarts/argws-assistant-core`.
@@ -23,11 +23,14 @@ vincula o serviço à instalação; a mesma chave não pode autorizar outra inst
 A aplicação importa o SDK do artefato versionado produzido neste repositório. O SDK
 contém a validação do contrato e os guardas que executam no processo do host. Os
 serviços fiscais/escolares permanecem no host. Quando o volume de transporte está
-montado, **inferência, configuração da OpenAI e ativos da interface vêm da imagem
-Core**. Sem esse volume, o pacote suporta execução integrada no próprio processo,
+montado, **inferência e configuração do serviço de IA vêm da imagem Core**.
+Os ativos visuais sempre vêm do SDK empacotado no host, cuja API usam; não são
+substituídos por arquivos de um serviço antigo. A configuração confere a versão
+do serviço com a do SDK e informa incompatibilidade. Sem esse volume, o pacote
+suporta execução integrada no próprio processo,
 adequada ao perfil desktop. O código é o mesmo, com trava de versão e integridade.
 Uma falha do Core não inicializa outro provedor: exibe indisponibilidade. O avatar
-pode usar seus ativos empacotados para continuar acessível durante a falha.
+continua acessível com seus ativos empacotados durante a falha.
 
 O instalador normal sobe todo o conjunto. O administrador configura chave, modelo,
 limite de resposta, política de compartilhamento e voz na **aplicação nativa**.
