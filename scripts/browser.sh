@@ -15,3 +15,5 @@ done
 kill -0 "$pid"
 node scripts/browser.mjs
 node scripts/operator-browser.mjs
+
+node scripts/live-chat-browser.mjs
