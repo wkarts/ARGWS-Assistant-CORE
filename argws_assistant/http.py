@@ -45,6 +45,9 @@ class DeleteConversation(Input):
     revision: int = Field(strict=True, ge=1)
     confirmed: StrictBool
 
+class DataSharing(DeleteConversation):
+    enabled: StrictBool
+
 class Monitor(Input):
     operation: str
     arguments: dict
@@ -102,6 +105,11 @@ def install(app, prefix, resolve_request, store_and_resolver):
             raise Fault('confirmation_required', 'Confirme a exclusão da conversa privada.', 422)
         engine.host.delete_conversation(context, str(data.id), data.revision)
         return {'deleted': True, 'native_records_changed': False}
+
+    @router.put('/conversation/data-sharing')
+    def data_sharing(data: DataSharing, request: Request):
+        engine, context = resolve_request(request)
+        return engine.set_data_sharing(context, str(data.id), data.revision, data.enabled, data.confirmed)
 
     @router.post('/messages')
     def message(data: Message, request: Request):
