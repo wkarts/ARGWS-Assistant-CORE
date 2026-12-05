@@ -3,6 +3,11 @@ on:
   push:
     branches: [develop, main]
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Commit exato de main que a promoção solicitou publicar
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -28,8 +33,10 @@ jobs:
       - name: Validar Git Flow e calcular SemVer
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
+          if [[ -n "$EXPECTED_SHA" ]]; then test "$EXPECTED_SHA" = "$GITHUB_SHA"; fi
           bump=patch
           source_sha="$GITHUB_SHA"
           if [[ "$GITHUB_REF_NAME" == main ]]; then
@@ -127,7 +134,7 @@ jobs:
           with zipfile.ZipFile(sys.argv[2]) as package:
               assert json.loads(package.read('_assistant_vendor/core.lock.json'))['revision'] == sys.argv[1]
           PY
-          jq -n --arg image "$CORE_IMAGE" --arg version "$CORE_VERSION" --arg revision "$CORE_SOURCE_SHA" --arg channel "$GITHUB_REF_NAME" '{schema:1,protocol:"1.0",sdk:"0.6.1",image:$image,version:$version,revision:$revision,channel:$channel}' > dist/core-image.json
+          jq -n --arg image "$CORE_IMAGE" --arg version "$CORE_VERSION" --arg revision "$CORE_SOURCE_SHA" --arg channel "$GITHUB_REF_NAME" '{schema:1,protocol:"1.0",sdk:"0.7.0",image:$image,version:$version,revision:$revision,channel:$channel}' > dist/core-image.json
           docker compose -f compose.gateway.yaml config --format json | jq --arg image "$CORE_IMAGE" 'del(.services["assistant-core"].build) | .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="missing"' > dist/compose.yaml
           jq --arg image "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION" ' .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="never"' dist/compose.yaml > dist/compose.offline.yaml
           docker pull "$CORE_IMAGE"
@@ -135,7 +142,7 @@ jobs:
           docker save "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION" | gzip -n > "dist/assistant-core-$CORE_VERSION.oci.tar.gz"
           cp docs/AI-INTEGRATION.md dist/INSTALACAO.md
           (cd dist && sha256sum core-image.json compose.yaml compose.offline.yaml INSTALACAO.md *.zip *.oci.tar.gz > SHA256SUMS)
-          printf 'Core %s\n\nImagem: `%s`\n\nSDK 0.6.1; protocolo 1.0. Cada aplicação instala seu próprio serviço e volumes. Consulte INSTALACAO.md. Testes sem API paga e sem dados reais.\n' "$CORE_VERSION" "$CORE_IMAGE" > /tmp/core-notes.md
+          printf 'Core %s\n\nImagem: `%s`\n\nSDK 0.7.0; protocolo 1.0. Cada aplicação instala seu próprio serviço e volumes. Consulte INSTALACAO.md. Testes sem API paga e sem dados reais.\n' "$CORE_VERSION" "$CORE_IMAGE" > /tmp/core-notes.md
           flags=(--latest=false)
           if [[ "$GITHUB_REF_NAME" == develop ]]; then flags+=(--prerelease); else flags=(--latest); fi
           gh release create "$CORE_VERSION" dist/core-image.json dist/compose.yaml dist/compose.offline.yaml dist/INSTALACAO.md dist/SHA256SUMS dist/*.zip dist/*.zip.sha256 dist/*.oci.tar.gz --target "$GITHUB_SHA" --title "Assistant Core $CORE_VERSION" --notes-file /tmp/core-notes.md "${flags[@]}"
@@ -144,10 +151,11 @@ jobs:
     needs: release
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -177,9 +185,10 @@ jobs:
           private-key: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
           owner: wkarts
           repositories: ARGWS-Assistant-CORE
-          permission-contents: read
+          permission-contents: write
           permission-pull-requests: write
-      - name: Abrir ou reconciliar a PR develop para main
+          permission-actions: write
+      - name: Autorizar CI, mesclar release validada e publicar main
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-        run: python scripts/release_pr.py
+        run: python scripts/promote_release.py

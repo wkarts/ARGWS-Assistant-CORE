@@ -74,8 +74,9 @@ def reconcile(api, expected):
     body = (f'{MARKER}\n## Descrição\nPromove a pré-release `{version}` já validada e publicada.\n\n'
             f'Origem: `{expected}`. [Pacote e evidências](https://github.com/{REPOSITORY}/releases/tag/{version}).\n\n'
             'O merge aprovado em main publica a release SemVer e os aliases GHCR main/latest, '
-            'promovendo o mesmo digest. Esta automação abre ou atualiza a PR; não aprova, '
-            'não mescla e não faz deploy em servidor. O incremento patch/minor/major é definido no título.\n\n'
+            'promovendo o mesmo digest. A automação autoriza o CI desta revisão, aguarda sua '
+            'aprovação e mescla a PR sem ignorar proteções. Não faz deploy em servidor. '
+            'O incremento patch/minor/major é definido no título.\n\n'
             '## Branch\n`develop` → `main`.\n')
     if api.branch('develop') != expected or api.branch('main') != base:
         return {'status': 'stale', 'reason': 'as branches mudaram durante a conferência'}
