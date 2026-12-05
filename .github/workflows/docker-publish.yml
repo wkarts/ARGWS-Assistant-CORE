@@ -127,7 +127,7 @@ jobs:
           with zipfile.ZipFile(sys.argv[2]) as package:
               assert json.loads(package.read('_assistant_vendor/core.lock.json'))['revision'] == sys.argv[1]
           PY
-          jq -n --arg image "$CORE_IMAGE" --arg version "$CORE_VERSION" --arg revision "$CORE_SOURCE_SHA" --arg channel "$GITHUB_REF_NAME" '{schema:1,protocol:"1.0",sdk:"0.4.0",image:$image,version:$version,revision:$revision,channel:$channel}' > dist/core-image.json
+          jq -n --arg image "$CORE_IMAGE" --arg version "$CORE_VERSION" --arg revision "$CORE_SOURCE_SHA" --arg channel "$GITHUB_REF_NAME" '{schema:1,protocol:"1.0",sdk:"0.6.1",image:$image,version:$version,revision:$revision,channel:$channel}' > dist/core-image.json
           docker compose -f compose.gateway.yaml config --format json | jq --arg image "$CORE_IMAGE" 'del(.services["assistant-core"].build) | .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="missing"' > dist/compose.yaml
           jq --arg image "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION" ' .services["assistant-core"].image=$image | .services["assistant-core"].pull_policy="never"' dist/compose.yaml > dist/compose.offline.yaml
           docker pull "$CORE_IMAGE"
@@ -135,7 +135,7 @@ jobs:
           docker save "ghcr.io/${GITHUB_REPOSITORY,,}:$CORE_VERSION" | gzip -n > "dist/assistant-core-$CORE_VERSION.oci.tar.gz"
           cp docs/AI-INTEGRATION.md dist/INSTALACAO.md
           (cd dist && sha256sum core-image.json compose.yaml compose.offline.yaml INSTALACAO.md *.zip *.oci.tar.gz > SHA256SUMS)
-          printf 'Core %s\n\nImagem: `%s`\n\nSDK 0.4.0; protocolo 1.0. Cada aplicação instala seu próprio serviço e volumes. Consulte INSTALACAO.md. Testes sem API paga e sem dados reais.\n' "$CORE_VERSION" "$CORE_IMAGE" > /tmp/core-notes.md
+          printf 'Core %s\n\nImagem: `%s`\n\nSDK 0.6.1; protocolo 1.0. Cada aplicação instala seu próprio serviço e volumes. Consulte INSTALACAO.md. Testes sem API paga e sem dados reais.\n' "$CORE_VERSION" "$CORE_IMAGE" > /tmp/core-notes.md
           flags=(--latest=false)
           if [[ "$GITHUB_REF_NAME" == develop ]]; then flags+=(--prerelease); else flags=(--latest); fi
           gh release create "$CORE_VERSION" dist/core-image.json dist/compose.yaml dist/compose.offline.yaml dist/INSTALACAO.md dist/SHA256SUMS dist/*.zip dist/*.zip.sha256 dist/*.oci.tar.gz --target "$GITHUB_SHA" --title "Assistant Core $CORE_VERSION" --notes-file /tmp/core-notes.md "${flags[@]}"

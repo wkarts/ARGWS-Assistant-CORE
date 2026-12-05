@@ -17,7 +17,7 @@ def package(destination):
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         bundle(root / '_assistant_vendor', revision)
-        for name in ('docs/EMBEDDED.md', 'docs/AI-INTEGRATION.md', 'requirements.txt'):
+        for name in ('docs/EMBEDDED.md', 'docs/AI-INTEGRATION.md', 'docs/LIVE-CHAT.md', 'requirements.txt'):
             (root / Path(name).name).write_bytes((ROOT / name).read_bytes())
         with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
             for source in sorted(root.rglob('*')):
@@ -28,7 +28,7 @@ def package(destination):
                 archive.writestr(entry, source.read_bytes())
     checksum = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(target.suffix+'.sha256').write_text(checksum+'  '+target.name+'\n')
-    print(json.dumps({'version': '0.4.0', 'revision': revision, 'sha256': checksum, 'artifact': str(target)}))
+    print(json.dumps({'version': '0.6.1', 'revision': revision, 'sha256': checksum, 'artifact': str(target)}))
 
 
 if __name__ == '__main__':

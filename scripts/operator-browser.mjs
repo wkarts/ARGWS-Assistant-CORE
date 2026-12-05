@@ -13,12 +13,13 @@ try{
   await page.addScriptTag({path:'argws_assistant/assets/operator.js'});
   await page.addScriptTag({path:'argws_assistant/assets/launcher.js'});
   await page.evaluate(()=>{
-   let messages=[];window.calls=[];window.toggles=0;
+   let messages=[],conversation={id:'private',revision:1};window.calls=[];window.toggles=0;
    window.avatar=window.ARGWSLauncher.mount(document.body,{key:'test-user',toggle:()=>window.toggles++});
    window.panel=window.ARGWSOperator.mount(document.querySelector('#panel'),{docked:true,contextLabel:'Homologação · documentos fictícios',close:()=>window.panel.destroy(),request:async(path,options)=>{
     window.calls.push([path,options.method]);await new Promise(r=>setTimeout(r,100));
-    if(path==='/catalog')return{ai:{enabled:true,configured:true,model:'gpt-protocol-fixture'},operations:[{id:'test.list',title:'Consulta de ensaio',mode:'read',input_schema:{type:'object',properties:{}}}]};
-    if(path==='/conversation')return{conversation:{id:'private',revision:1},messages,attachments:[],operations:[],notifications:[]};
+    if(path==='/catalog')return{ai:{enabled:true,configured:true,model:'gpt-protocol-fixture',allow_data:true,revision:1},operations:[{id:'test.list',title:'Consulta de ensaio',mode:'read',input_schema:{type:'object',properties:{}}}]};
+    if(path==='/conversation')return{conversation,data_sharing_active:conversation.data_sharing?.enabled===true,messages,attachments:[],operations:[],notifications:[]};
+    if(path==='/conversation/data-sharing'){conversation={...conversation,revision:conversation.revision+1,data_sharing:{enabled:options.body.enabled,configuration_revision:1}};return conversation;}
     if(path==='/monitors')return{items:[]};
     if(path==='/messages'){messages=[{id:'a',revision:1,role:'assistant',text:'Resposta fictícia para validar a interface.'},{id:'u',revision:1,role:'user',text:options.body.text}];return{};}
     throw Error('Unexpected transport call');
@@ -29,13 +30,19 @@ try{
   await page.getByRole('heading',{name:'Como posso ajudar?'}).waitFor();
   assert.equal(await page.getByLabel('Operação autorizada').isVisible(),false);
   assert.equal(await page.getByRole('button',{name:'Anexar arquivos',exact:true}).isVisible(),true);
+  const consent=page.getByRole('checkbox',{name:/Permitir que a OpenAI/});
+  assert.equal(await consent.isChecked(),false);await consent.check();await page.waitForFunction(()=>!document.querySelector('.argws-operator').hasAttribute('aria-busy'));
   await page.getByLabel('Mensagem para o assistente').fill('Oi, como posso trabalhar aqui?');
   await page.getByLabel('Mensagem para o assistente').press('Enter');
   await page.getByText('Resposta fictícia para validar a interface.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.calls.filter(([p,m])=>p==='/messages'&&m==='POST').length),1);
+  assert.equal(await consent.isChecked(),true);await consent.uncheck();await page.waitForFunction(()=>!document.querySelector('.argws-operator').hasAttribute('aria-busy'));assert.equal(await consent.isChecked(),false);
   await page.screenshot({path:`dist/ui/chat-${width}.png`});
   await page.getByRole('button',{name:'Mais opções do assistente'}).click();
   assert.equal(await page.getByLabel('Operação autorizada').isVisible(),true);
+  await page.getByLabel('Operação autorizada').selectOption('test.list');
+  assert.equal(await page.evaluate(()=>{document.querySelector('.argws-share input').click();return document.querySelector('.argws-editor button').disabled;}),true);
+  await page.waitForFunction(()=>!document.querySelector('.argws-editor button').disabled);
   await page.getByRole('button',{name:'Voltar à conversa'}).click();
   const avatar=page.getByRole('button',{name:'Abrir assistente',exact:true});
   // Default placement stays at the CSS corner across orientation/viewport changes.
