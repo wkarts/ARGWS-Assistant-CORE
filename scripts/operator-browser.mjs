@@ -18,7 +18,7 @@ try{
    window.panel=window.ARGWSOperator.mount(document.querySelector('#panel'),{docked:true,contextLabel:'Homologação · documentos fictícios',close:()=>window.panel.destroy(),request:async(path,options)=>{
     window.calls.push([path,options.method]);await new Promise(r=>setTimeout(r,100));
     if(path==='/catalog')return{ai:{enabled:true,configured:true,model:'gpt-protocol-fixture',allow_data:true,revision:1},operations:[{id:'test.list',title:'Consulta de ensaio',mode:'read',input_schema:{type:'object',properties:{}}}]};
-    if(path==='/conversation')return{conversation,messages,attachments:[],operations:[],notifications:[]};
+    if(path==='/conversation')return{conversation,data_sharing_active:conversation.data_sharing?.enabled===true,messages,attachments:[],operations:[],notifications:[]};
     if(path==='/conversation/data-sharing'){conversation={...conversation,revision:conversation.revision+1,data_sharing:{enabled:options.body.enabled,configuration_revision:1}};return conversation;}
     if(path==='/monitors')return{items:[]};
     if(path==='/messages'){messages=[{id:'a',revision:1,role:'assistant',text:'Resposta fictícia para validar a interface.'},{id:'u',revision:1,role:'user',text:options.body.text}];return{};}

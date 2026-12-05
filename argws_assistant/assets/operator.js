@@ -66,7 +66,7 @@ function mount(element,options){
  }
  function sendMessage(){
   if(!message.value.trim()||busy||recorder?.state==='recording')return;
-  const data={text:message.value.trim(),attachments:[...selection].filter(([,v])=>v).map(([id])=>id),share_data:share.checked};
+  const data={text:message.value.trim(),attachments:[...selection].filter(([,v])=>v).map(([id])=>id),share_data:false};
   const serialized=JSON.stringify(data);if(lastAttempt?.payload!==serialized)lastAttempt={payload:serialized,key:crypto.randomUUID().replaceAll('-','')};
   run(async()=>{await request('/messages','POST',{...data,client_key:lastAttempt.key});message.value='';lastAttempt=null;await refresh(true);message.focus();},'O assistente está respondendo…');
  }
@@ -105,7 +105,7 @@ function mount(element,options){
   cards.set(row.id,{revision:row.revision,element:card});return card;
  }
  async function refresh(scroll=false){
-  const data=await request('/conversation');conversation=data.conversation;share.checked=Boolean(catalog?.ai?.allow_data&&conversation.data_sharing?.enabled&&conversation.data_sharing.configuration_revision===catalog.ai.revision);
+  const data=await request('/conversation');conversation=data.conversation;share.checked=data.data_sharing_active===true;
   const stamp=JSON.stringify([data.messages.map(m=>[m.id,m.revision]),data.operations.map(o=>[o.id,o.revision]),data.notifications.map(n=>[n.id,n.revision])]);
   if(stamp!==lastRender){
    const nearBottom=timeline.scrollHeight-timeline.scrollTop-timeline.clientHeight<90;lastRender=stamp;timeline.replaceChildren();

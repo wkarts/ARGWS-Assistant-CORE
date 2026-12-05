@@ -16,7 +16,7 @@ def set_consent(engine, ctx, enabled):
 def test_conversation_consent_is_opt_in_private_revocable_and_configuration_bound(env):
     engine, ctx = env
     op = name_for(engine.host.manifest.operation('stock.pending'))
-    requests = configure(engine, [answer('', [(op, {})]), answer('Pronto')] * 4)
+    requests = configure(engine, [answer('', [(op, {})]), answer('Pronto')] * 5)
     engine.message(ctx, 'Consultar', client_key='without-consent')
     assert json.loads(requests[-1]['input'][-1]['output'])['external_data_disabled']
     saved = set_consent(engine, ctx, True)
@@ -33,10 +33,11 @@ def test_conversation_consent_is_opt_in_private_revocable_and_configuration_boun
     set_consent(engine, ctx, True)
     settings = engine.host.ai.settings()
     engine.host.ai.configure({'revision': settings['revision'], 'model': 'another-reviewed-model'})
-    requests.extend([])
     # Updating provider settings invalidates the previously saved preference.
     row = engine.conversation(ctx)
     assert row['data_sharing']['configuration_revision'] != engine.host.ai.settings()['revision']
+    engine.message(ctx, 'Consultar', client_key='configuration-changed')
+    assert json.loads(requests[-1]['input'][-1]['output'])['external_data_disabled']
 
 
 def test_revoking_consent_during_inference_prevents_subsequent_tools(env):

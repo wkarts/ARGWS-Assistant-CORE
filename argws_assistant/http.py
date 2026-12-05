@@ -93,7 +93,15 @@ def install(app, prefix, resolve_request, store_and_resolver):
     @router.get('/conversation')
     def conversation(request: Request):
         engine, context = resolve_request(request)
-        return {'conversation': engine.conversation(context), 'messages': engine.list(context, 'message'),
+        current = engine.conversation(context)
+        consent = current.get('data_sharing', {})
+        try:
+            config = engine.host.ai.settings() if getattr(engine.host, 'ai', None) else {}
+        except Fault:
+            config = {}
+        sharing = bool(config.get('allow_data') and consent.get('enabled')
+                       and consent.get('configuration_revision') == config.get('revision'))
+        return {'conversation': current, 'data_sharing_active': sharing, 'messages': engine.list(context, 'message'),
                 'operations': engine.list(context, 'operation'), 'attachments': engine.list(context, 'attachment'),
                 'notifications': engine.list(context, 'notification')}
 
