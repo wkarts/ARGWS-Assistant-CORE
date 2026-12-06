@@ -27,7 +27,7 @@ def bundle(destination, revision=None):
         shutil.copyfile(path, output)
     (destination / '__init__.py').write_text('"""Versioned embedded Assistant Core distribution."""\n')
     lock = {'schema': 1, 'repository': 'https://github.com/wkarts/ARGWS-Assistant-CORE',
-            'version': '0.7.1', 'revision': revision, 'manifest': '2.0', 'files': hashes,
+            'version': '0.8.0', 'revision': revision, 'manifest': '2.0', 'files': hashes,
             'sha256': hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()}
     (destination / 'core.lock.json').write_text(json.dumps(lock, indent=2, sort_keys=True)+'\n')
     return lock

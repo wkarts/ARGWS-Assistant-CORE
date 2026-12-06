@@ -176,3 +176,9 @@ aprovação e mantendo limites de mensagem, resposta e validação de acesso.
 Validação: `pytest` (74 testes), `scripts/browser.sh` (Chromium desktop/móvel), sem
 API paga. Não comprova cobertura funcional de um hospedeiro; essa evidência pertence
 aos testes e à matriz do adaptador.
+
+### Apresentação e administração
+
+SDK 0.8.0: os resultados são formatados localmente, sem compartilhamento adicional. Tabelas, paginação, ausência de dados e arquivos disponíveis aparecem no chat; downloads não usam o bloqueio global do compositor. `sources` permanece no histórico para rastreabilidade, sem renderização automática na conversa. O modelo usa documentação como apoio interno e responde com o resultado do pedido.
+
+Monte `ARGWSSettings` somente na área nativa de Sistema, protegida por administrador; `ARGWSOperator` não utiliza `onSettings`. Os endpoints de configuração/modelos preservam a verificação de autorização do host em todas as chamadas.
