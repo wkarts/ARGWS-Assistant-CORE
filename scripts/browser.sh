@@ -21,3 +21,5 @@ node scripts/live-chat-browser.mjs
 node scripts/settings-browser.mjs
 
 node scripts/realtime-controls-browser.mjs
+
+node scripts/results-browser.mjs

@@ -20,7 +20,7 @@ A lista contém os modelos retornados para a credencial, não uma relação fixa
 
 ## Distribuição e compatibilidade
 
-A linha atual usa **SDK 0.7.1**, protocolo privado **1.0** e manifesto de integridade **2.0**. Esses números identificam contratos diferentes. `VERSION` e os manifestos dos pacotes identificam a revisão entregue.
+A linha atual usa **SDK 0.8.0**, protocolo privado **1.0** e manifesto de integridade **2.0**. Esses números identificam contratos diferentes. `VERSION` e os manifestos dos pacotes identificam a revisão entregue.
 
 Cada host inclui uma cópia verificada do SDK. Em Docker, instala também o serviço privado `assistant-core`, sem porta pública e com estado exclusivo da instalação. Escritura e PIGE360 configuram a imagem no `.env`, como as outras dependências:
 
@@ -69,3 +69,9 @@ python scripts/smoke.py
 Os testes incluem isolamento, permissões, integridade, replay, recuperação, modelos, envio e transcrição. CI valida Docker e navegador; os hosts validam seus serviços e transações. Fixtures de provedores não comprovam chamadas a uma API paga ou homologação fiscal/escolar.
 
 Toda mudança de recurso, configuração, compatibilidade ou publicação deve atualizar este README e, ao integrar, os READMEs dos dois hosts. A documentação precisa distinguir o que foi implementado, publicado e verificado na instalação.
+
+## Respostas e parâmetros do assistente
+
+O chat apresenta resultados nativos em resumos e tabelas, sem expor objetos JSON, hashes, identificadores internos ou referências automáticas à documentação. Os manuais continuam disponíveis para consulta interna e rastreabilidade. Referências só entram na resposta quando solicitadas. Arquivos prontos têm nome, formato, tamanho e download próprio, disponível mesmo durante outra mensagem; falhas permitem nova tentativa. Consultas sem registros são explícitas. Nenhum dado adicional é enviado ao provedor para formatar os cartões.
+
+Os parâmetros ficam exclusivamente na administração de **Sistema → Assistente · IA** de cada aplicação, com autorização administrativa também na API. O chat não monta configurações nem oferece atalho para elas. Propostas de gravação mantêm conferência e aprovação; apenas resultados nativos confirmados podem ser apresentados como concluídos.
