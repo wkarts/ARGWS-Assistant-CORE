@@ -22,7 +22,13 @@ A lista contém os modelos retornados para a credencial, não uma relação fixa
 
 A linha atual usa **SDK 0.7.1**, protocolo privado **1.0** e manifesto de integridade **2.0**. Esses números identificam contratos diferentes. `VERSION` e os manifestos dos pacotes identificam a revisão entregue.
 
-Cada host inclui uma cópia verificada do SDK. Em Docker, instala também o serviço privado `assistant-core`, sem porta pública, com imagem fixada por digest e estado exclusivo da instalação. SDK e imagem são vinculados à mesma revisão pelo `deploy/assistant-image.lock.json` do host. No perfil desktop suportado pelo host, o mesmo SDK executa integrado ao processo.
+Cada host inclui uma cópia verificada do SDK. Em Docker, instala também o serviço privado `assistant-core`, sem porta pública e com estado exclusivo da instalação. Escritura e PIGE360 configuram a imagem no `.env`, como as outras dependências:
+
+```dotenv
+ASSISTANT_CORE_IMAGE=ghcr.io/wkarts/argws-assistant-core:latest
+```
+
+Os Composes online usam `${ASSISTANT_CORE_IMAGE:-ghcr.io/wkarts/argws-assistant-core:latest}` e `pull_policy: always`. Toda release estável publica `latest`; `develop` não substitui esse alias. O `deploy/assistant-image.lock.json` mantém a revisão e o digest de referência para validar o SDK, testar a integração e distribuir a imagem offline. Para fixar uma versão ou fazer rollback, altere somente `ASSISTANT_CORE_IMAGE`. No perfil desktop suportado pelo host, o mesmo SDK executa integrado ao processo.
 
 **Os arquivos visuais são sempre os do SDK empacotado na aplicação.** Um serviço antigo em execução não pode substituir o chat novo por arquivos antigos. A configuração verifica a compatibilidade do serviço e informa quando aplicação e agente precisam ser atualizados juntos. Não existe troca automática de provedor quando um serviço falha.
 
@@ -33,10 +39,10 @@ Credenciais permanecem no backend. Resultados e análises exigem autorização e
 1. Implementar e validar a mudança no **Core**, incluindo seu README; fazer o merge em `develop` primeiro.
 2. Aguardar a publicação aprovada do Core, com SDK, imagem, digest, revisão e evidência do pipeline.
 3. Atualizar SDK, trava de integridade, imagem e README no **Escriture** e no **PIGE360**; executar os testes de cada integração e então fazer os merges.
-4. Aguardar a publicação das aplicações. No servidor, atualizar o Compose instalado com a imagem do Core prevista nessa release e recriar os serviços da aplicação e do agente, preservando credenciais e volumes.
+4. Aguardar a publicação das aplicações. No servidor, manter `ASSISTANT_CORE_IMAGE` no `.env` e atualizar/recriar os serviços da aplicação e do agente, preservando credenciais e volumes. Os pacotes online adotam `latest` por padrão.
 5. Recarregar a aplicação e verificar o modelo, os textos, o envio, os anexos e a gravação na interface em uso. Merge, publicação e atualização do servidor são etapas distintas.
 
-Atualizar apenas a imagem do aplicativo não altera o digest do serviço do agente gravado em um Compose antigo. Reiniciar um contêiner também não troca sua imagem. Use os pacotes correspondentes à mesma release e confira a versão realmente executada. O pipeline não faz deploy nos servidores das instalações.
+Na primeira atualização de uma stack antiga, substitua o digest literal de `services.assistant-core.image` pela expressão de ambiente acima e use `pull_policy: always`. Depois, a seleção da imagem fica somente no `.env`. Execute pull/up pelo Dockge ou Compose e confira a versão realmente executada. Reiniciar um contêiner não baixa uma imagem nova. O pipeline não faz deploy nos servidores das instalações.
 
 ## Publicação automática
 
