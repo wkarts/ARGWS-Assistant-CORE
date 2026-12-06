@@ -7,8 +7,11 @@ Gemini, Claude e modelos locais não estão implementados nesta entrega.
 
 ## Instalação junto da aplicação
 
-Cada aplicação distribui seu Compose completo com `assistant-core` por **digest**,
-sem porta publicada. O backend e o Core compartilham somente o volume privado
+Cada aplicação distribui seu Compose completo com `assistant-core`, sem porta
+publicada. Nos Composes online do Escritura e PIGE360, o `.env` define
+`ASSISTANT_CORE_IMAGE=ghcr.io/wkarts/argws-assistant-core:latest`; o serviço usa
+`${ASSISTANT_CORE_IMAGE:-ghcr.io/wkarts/argws-assistant-core:latest}` e
+`pull_policy: always`. O backend e o Core compartilham somente o volume privado
 `assistant_transport`: Core grava a chave exclusiva e o backend monta em modo
 somente leitura. Ambos os contêineres usam UID 10001. O Core mantém seu volume
 `assistant_state`; o host mantém conversas, originais, aprovações, filas e recibos
@@ -71,9 +74,11 @@ pelo proprietário no GitHub Packages.
   Após o merge, um despacho explícito publica a release e `latest`, inclusive quando
   o token do Actions não dispara outro evento `push`. O despacho confere o SHA de
   main; reexecuções retomam uma publicação pendente sem repetir o merge.
-- O hospedeiro incorpora `core-image.json` da release aprovada, atualiza o digest
-  no seu Compose e testa a compatibilidade do SDK/protocolo antes de publicar seu
-  próprio pacote. Um update do agente não baixa código na inicialização.
+- O hospedeiro incorpora `core-image.json` da release aprovada como referência de
+  SDK, revisão e digest para os testes e o pacote offline. O Compose online mantém
+  `ASSISTANT_CORE_IMAGE` no `.env`, com `latest` como padrão, e a integração verifica
+  a compatibilidade do SDK/serviço. Atualize aplicação e agente em conjunto. Uma
+  atualização do agente não baixa código na inicialização.
 - Rollback seleciona o digest anterior, preservando volumes. O protocolo 1.0 e o
   esquema privado v1 são compatíveis nesta atualização. Não use múltiplas réplicas:
   o estado privado e a coordenação ainda são de uma única instância por instalação.
