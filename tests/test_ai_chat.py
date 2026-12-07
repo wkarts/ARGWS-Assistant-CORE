@@ -203,3 +203,18 @@ def test_record_access_revoked_after_model_summary_prevents_returning_private_an
     engine.host.ai.turn = turn
     with pytest.raises(Fault): engine.message(ctx, 'Consultar', client_key='message001', share_data=True)
     assert not any(row['role'] == 'assistant' for row in engine.store.list(ctx, 'message'))
+
+def test_structured_write_reply_uses_actual_proposal_state(env):
+    engine, ctx = env
+    op = engine.host.manifest.operation('stock.adjust')
+    configure(engine, [answer('', [(name_for(op), {'quantity': 42})]),
+                       answer('Resultado da operação\n```json\n{"status":"completed"}\n```')])
+    msg = engine.message(ctx, 'Ajustar o estoque', client_key='structured01')
+    assert msg['text'] == '- '+op.title+' — Aguardando sua aprovação'
+
+
+def test_explicit_year_is_not_limited_to_navigation_month():
+    from argws_assistant.scope import select_months
+    assert select_months('2026-09', {'year': '2025'}) == tuple(f'2025-{i:02}' for i in range(1, 13))
+    with pytest.raises(Fault):
+        select_months('2026-09', {'year': '2025', 'period': '2026-09'})
